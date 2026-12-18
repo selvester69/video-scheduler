@@ -3092,6 +3092,13 @@
                 <option value="public">Public</option>
               </select>
             </div>
+            <div><label class="field-label" for="madeForKids">YouTube audience <span aria-hidden="true">*</span></label>
+              <select id="madeForKids" name="madeForKids" class="field" required>
+                <option value="">Choose an audience</option>
+                <option value="false">Not made for kids</option>
+                <option value="true">Made for kids</option>
+              </select>
+            </div>
             <div>
               <label class="field-label" for="scheduleAt">Schedule at (optional)</label>
               <input id="scheduleAt" type="datetime-local" name="scheduleAt" class="field"
@@ -3152,6 +3159,13 @@
                 <option value="private">Private</option>
                 <option value="unlisted">Unlisted</option>
                 <option value="public">Public</option>
+              </select>
+            </label>
+            <label class="field-label">YouTube audience <span aria-hidden="true">*</span>
+              <select id="bulkMadeForKidsSelect" class="field">
+                <option value="">Choose an audience</option>
+                <option value="false">Not made for kids</option>
+                <option value="true">Made for kids</option>
               </select>
             </label>
             <p id="bulkChannelsHelp" class="muted bulk-filter-help">Choose one or more destinations. Each selected video
@@ -3613,6 +3627,13 @@
               <option value="private">Private</option>
               <option value="unlisted">Unlisted</option>
               <option value="public">Public</option>
+            </select>
+          </div>
+          <div><label class="field-label">YouTube audience</label>
+            <select id="eMadeForKids" class="field">
+              <option value="">Choose an audience</option>
+              <option value="false">Not made for kids</option>
+              <option value="true">Made for kids</option>
             </select>
           </div>
         </div>
@@ -4429,7 +4450,11 @@
     $("bulkAddVideos")?.addEventListener("click", () => $("bulkVideoInput").click());
 
     // Destination selections can fan each selected file out to multiple jobs.
-    window.bulkDefaults = { platform: "youtube:video", privacy: $("bulkPrivacySelect").value };
+    window.bulkDefaults = {
+      platform: "youtube:video",
+      privacy: $("bulkPrivacySelect").value,
+      madeForKids: $("bulkMadeForKidsSelect").value,
+    };
     window.bulkTargetPlatforms = ["youtube:video"];
     window.bulkTargetIds = new Set();
     window._facebookPages = [];
@@ -4503,6 +4528,10 @@
     updateBulkDestinationSummaries();
     $("bulkPrivacySelect")?.addEventListener("change", () => {
       window.bulkDefaults.privacy = $("bulkPrivacySelect").value;
+      renderBulkRows();
+    });
+    $("bulkMadeForKidsSelect")?.addEventListener("change", () => {
+      window.bulkDefaults.madeForKids = $("bulkMadeForKidsSelect").value;
       renderBulkRows();
     });
     function applyGlobalToSelected(what) {
@@ -5842,15 +5871,18 @@
 
     // ---- Edit a scheduled job ----
     let _editingId = null;
+    let _editingPlatform = "youtube";
     window.openEdit = async function (id) {
       _editingId = id;
       const j = await (await fetch(`${API}/videos/${id}`)).json();
+      _editingPlatform = j.platform || "youtube";
       $("editId").textContent = id.slice(0, 8);
       $("eTitle").value = j.title || "";
       $("eDescription").value = j.description || "";
       $("eHashtags").value = j.hashtags || "";
       $("eTags").value = j.tags || "";
       $("ePrivacy").value = j.privacy || "private";
+      $("eMadeForKids").value = j.made_for_kids === 1 ? "true" : j.made_for_kids === 0 ? "false" : "";
       $("eScheduleAt").value = j.scheduled_at ? toLocalDateTime(j.scheduled_at) : "";
       const ch = $("eChannel");
       while (ch.options.length > 1) ch.remove(1);
@@ -5870,6 +5902,11 @@
     $("saveBtn").addEventListener("click", async () => {
       const btn = $("saveBtn"); btn.disabled = true;
       $("editMsg").textContent = "Saving…";
+      if (_editingPlatform === "youtube" && $("eMadeForKids").value === "") {
+        $("editMsg").textContent = "Choose whether this YouTube video is made for kids.";
+        btn.disabled = false;
+        return;
+      }
       const sa = $("eScheduleAt").value;
       const body = {
         title: $("eTitle").value.trim(),
@@ -5879,6 +5916,9 @@
         privacy: $("ePrivacy").value,
         channelId: $("eChannel").value || null,
       };
+      if ($("eMadeForKids").value !== "") {
+        body.selfDeclaredMadeForKids = $("eMadeForKids").value === "true";
+      }
       if (sa) body.scheduleAt = new Date(sa).toISOString(); // browser-local → absolute UTC
       try {
         const res = await fetch(`${API}/videos/${_editingId}`, {
@@ -6263,6 +6303,11 @@
         btn.disabled = false; btn.textContent = "Schedule upload(s)";
         return;
       }
+      if ($("madeForKids").value === "") {
+        $("msg").innerHTML = '<span class="pill failed"><span class="dot"></span> ✗ Choose whether the YouTube video is made for kids</span>';
+        btn.disabled = false; btn.textContent = "Schedule upload(s)";
+        return;
+      }
 
       const data = new FormData();
       const meta = {
@@ -6272,6 +6317,7 @@
         tags: $("tags").value,
         category: $("category")?.value || null,
         privacy: $("privacy").value,
+        selfDeclaredMadeForKids: $("madeForKids").value === "" ? null : $("madeForKids").value === "true",
         channelId: $("channelId").value || null,
       };
       const sa = $("scheduleAt").value;
@@ -6352,7 +6398,7 @@
             const channels = selectedAccounts.filter((id) => id.startsWith("youtube:")).map((id) => id.slice("youtube:".length));
             const destinations = entry.channelOverride ? [entry.channelId] : channels.length ? channels : [entry.channelId || null];
             destinations.forEach((channelId) => {
-              itemsForSubmit.push({ ...item, platform, format, title: entry.title.trim() || entry.file.name, description: entry.description, caption: undefined, privacy: entry.privacyOverride ? entry.privacy : window.bulkDefaults.privacy, channelId, instagramAccountId: null, facebookPageId: null });
+              itemsForSubmit.push({ ...item, platform, format, title: entry.title.trim() || entry.file.name, description: entry.description, caption: undefined, privacy: entry.privacyOverride ? entry.privacy : window.bulkDefaults.privacy, selfDeclaredMadeForKids: window.bulkDefaults.madeForKids === "" ? null : window.bulkDefaults.madeForKids === "true", channelId, instagramAccountId: null, facebookPageId: null });
               filesForSubmit.push(entry.file);
             });
           } else if (platform === "instagram") {
@@ -6382,6 +6428,10 @@
       }
       if (!itemsForSubmit.length) {
         message.textContent = "Choose at least one publishing destination.";
+        return;
+      }
+      if (itemsForSubmit.some((item) => item.platform === "youtube" && item.selfDeclaredMadeForKids === null)) {
+        message.textContent = "Choose whether each YouTube upload is made for kids.";
         return;
       }
       const data = new FormData();

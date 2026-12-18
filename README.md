@@ -61,6 +61,20 @@ The worker polls the DB every `WORKER_TICK_MS`, so you can scale it
 (`docker compose up --scale worker=3`) and each instance safely competes for
 jobs via an atomic `UPDATE ... WHERE status='pending' RETURNING *` claim.
 
+Provider credentials are encrypted in the database with AES-256-GCM. Set
+`TOKEN_ENCRYPTION_KEY` to a persistent 32-byte key encoded as 64 hexadecimal
+characters in `.env` for both the API and worker:
+
+```bash
+openssl rand -hex 32
+```
+
+Back up this key securely and keep it unchanged: encrypted credentials cannot
+be read or refreshed without the original key. On startup, existing plaintext
+provider credentials are migrated in place when the key is configured. Without
+a valid key, readiness reports the token vault as unavailable and attempts to
+store new provider credentials fail rather than writing them unencrypted.
+
 ## Stack
 
 - **Node.js 20** (uses built-in `fetch` / `node:test`)
@@ -158,6 +172,12 @@ curl -X POST http://localhost:3001/api/videos \
   -F "privacy=public"
 ```
 
+## Cloud flare command for running on service
+<!-- brew install cloudflared -->
+```shell
+cloudflared tunnel --url http://localhost:3001
+```
+
 Poll `GET http://localhost:3001/api/videos` — you'll see the job flip
 `pending → done`.
 
@@ -176,6 +196,7 @@ Poll `GET http://localhost:3001/api/videos` — you'll see the job flip
 4. Provide the credentials to the app. You can use **either** method (env wins):
 
    **Option A — `.env`** (best for local dev / Docker env-file):
+
    ```bash
    cp .env.example .env
    # paste your client id/secret into GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET
@@ -186,9 +207,11 @@ Poll `GET http://localhost:3001/api/videos` — you'll see the job flip
    and out of `.env`): write the OAuth client file you downloaded from the
    console to the project root as `secrets.json` (this shape is already
    supported — env vars always override it):
+
    ```json
    { "web": { "client_id": "...", "client_secret": "...", "project_id": "..." } }
    ```
+
    With `docker compose`, `secrets.json` is **bind-mounted read-only** into the
    `api` and `worker` containers (never baked into the image).
 
@@ -236,53 +259,61 @@ HTTPS origin (localhost alone will not work).
 Facebook API routes:
 
 | Method | Path | Description |
-|--------|------|-------------|
+| -------- | ------ | ------------- |
 | GET | `/api/facebook/status` | Facebook app setup and Page status (requires app login) |
 | GET | `/api/facebook/connect` | Begin Facebook OAuth |
 | GET | `/api/facebook/callback` | OAuth callback (register this exact URI in Meta) |
 | GET | `/api/facebook/pages` | List connected Pages (requires app login) |
 | POST | `/api/facebook/pages/:id/disconnect` | Deactivate a connected Page |
 
-
 ## Scheduling API
 
 | Method | Path | Description |
-|--------|------|-------------|
-| GET    | `/api/health` | Liveness probe |
-| GET    | `/api/auth/connect` | Redirect to Google OAuth |
-| GET    | `/auth/callback` | OAuth callback (registered in GCP) |
-| GET    | `/api/auth/channels` | List connected channels + quota |
-| POST   | `/api/auth/channels/:id/deactivate` | Disable a channel |
-| POST   | `/api/videos` | Schedule upload(s) (multipart; one job per file) |
-| GET    | `/api/videos` | List all jobs |
-| POST   | `/api/videos/history/clear` | Hide completed and past uploads from History while retaining them in Audit Log |
-| GET    | `/api/analytics/youtube` | YouTube Analytics by active channel and date range |
-| GET    | `/api/analytics/facebook` | Facebook lifetime video views for app-published videos in a date range |
-| GET    | `/api/videos/:id` | Get a job |
+| -------- | ------ | ------------- |
+| GET | `/api/health` | Liveness probe |
+| GET | `/api/auth/connect` | Redirect to Google OAuth |
+| GET | `/auth/callback` | OAuth callback (registered in GCP) |
+| GET | `/api/auth/channels` | List connected channels + quota |
+| POST | `/api/auth/channels/:id/deactivate` | Disable a channel |
+| POST | `/api/videos` | Schedule upload(s) (multipart; one job per file) |
+| GET | `/api/videos` | List all jobs |
+| POST | `/api/videos/history/clear` | Hide completed and past uploads from History while retaining them in Audit Log |
+| GET | `/api/analytics/youtube` | YouTube Analytics by active channel and date range |
+| GET | `/api/analytics/facebook` | Facebook lifetime video views for app-published videos in a date range |
+| GET | `/api/videos/:id` | Get a job |
 | DELETE | `/api/videos/:id` | Soft-delete a scheduled (`pending`) job |
-| PATCH  | `/api/videos/:id` | Edit a `pending` job's title/description/hashtags/tags/category/privacy/channelId/priority/scheduleAt (the video file itself is not changed — re-schedule a new upload to replace it) |
-| GET    | `/api/instagram/status` | Instagram configuration and connected-account status (requires app login) |
-| GET    | `/api/instagram/connect` | Begin Instagram Business Login |
-| GET    | `/api/instagram/callback` | Instagram OAuth callback (register this exact URI in Meta) |
-| POST   | `/api/instagram/accounts/:id/disconnect` | Deactivate an Instagram account |
-| GET    | `/api/facebook/status` | Facebook app configuration and connected Pages (requires app login) |
-| GET    | `/api/facebook/connect` | Begin Facebook OAuth |
-| GET    | `/api/facebook/callback` | Facebook OAuth callback (register this exact URI in Meta) |
-| GET    | `/api/facebook/pages` | List connected Facebook Pages (requires app login) |
-| POST   | `/api/facebook/pages/:id/disconnect` | Deactivate a Facebook Page |
+| PATCH | `/api/videos/:id` | Edit a `pending` job's title/description/hashtags/tags/category/privacy/channelId/priority/scheduleAt (the video file itself is not changed — re-schedule a new upload to replace it) |
+| GET | `/api/instagram/status` | Instagram configuration and connected-account status (requires app login) |
+| GET | `/api/instagram/connect` | Begin Instagram Business Login |
+| GET | `/api/instagram/callback` | Instagram OAuth callback (register this exact URI in Meta) |
+| POST | `/api/instagram/accounts/:id/disconnect` | Deactivate an Instagram account |
+| GET | `/api/facebook/status` | Facebook app configuration and connected Pages (requires app login) |
+| GET | `/api/facebook/connect` | Begin Facebook OAuth |
+| GET | `/api/facebook/callback` | Facebook OAuth callback (register this exact URI in Meta) |
+| GET | `/api/facebook/pages` | List connected Facebook Pages (requires app login) |
+| POST | `/api/facebook/pages/:id/disconnect` | Deactivate a Facebook Page |
 
 `POST /api/videos` accepts **multiple files**: the field `video` is repeatable, and
 one job is created per file (each `pending`; the worker dispatches due ones next
 tick, concurrently up to `MAX_CONCURRENT_UPLOADS`). Metadata can be sent two ways:
 
 **Preferred — a single `metadata` JSON field** (used by the web UI):
+
 ```json
 { "titles": ["My Reel", "", "Third"], "description": "...", "hashtags": "#fun",
   "tags": "fun,2024", "category": "22", "privacy": "public",
+  "selfDeclaredMadeForKids": false,
   "channelId": "chan-x", "priority": 0, "scheduleAt": "2030-12-31T23:59:00.000Z" }
 ```
+
 `titles` is an ordered array, one entry per file; a blank entry falls back to the
-file's own name. The same blob is sent for a single upload.
+file's own name. Every YouTube job must explicitly declare
+`selfDeclaredMadeForKids` as `true` or `false` before it can be approved. The
+web UI requires the choice. For backward compatibility, API requests that omit
+it retain the existing `201` response but remain awaiting approval until the
+declaration is provided; invalid values are rejected. YouTube titles are limited
+to 100 characters, the final description including appended hashtags to 5,000
+characters, and tags to 500 characters. The same blob is sent for a single upload.
 
 For mixed-platform batches, provide an `items` array (same order and length as
 the uploaded `video` fields). Each item accepts `platform` (`youtube`,
@@ -291,9 +322,11 @@ the uploaded `video` fields). Each item accepts `platform` (`youtube`,
 `facebookPageId` (Facebook), and
 `scheduleAt` (an ISO timestamp for that individual file). Each item can have a
 different schedule; if omitted, that upload is queued immediately. Example:
+
 ```json
 { "items": [
     { "platform": "youtube", "format": "short", "title": "A Short",
+      "selfDeclaredMadeForKids": false,
       "scheduleAt": "2030-12-31T23:59:00.000Z" },
     { "platform": "instagram", "format": "reel", "title": "A Reel caption",
       "instagramAccountId": "instagram-account-id",
@@ -310,7 +343,7 @@ Response (always batch-shaped): `{ created:[{id,title,scheduledAt}], count, mess
 `POST /api/videos` fields (legacy/flat form):
 
 | field | required | description |
-|-------|----------|-------------|
+| ------- | ---------- | ------------- |
 | `video` | ✅ | the video file (multipart; repeatable for multiple uploads) |
 | `title` / `title[]` | ✅ | video title (single) / per-file titles (multiple); blank → file name |
 | `metadata` | | JSON blob (preferred); when present, `titles[]` + shared fields live here |
@@ -321,6 +354,7 @@ Response (always batch-shaped): `{ created:[{id,title,scheduledAt}], count, mess
 | `category` | | YouTube category id (default `22` = People & Blogs) |
 | `channelId` | | a connected channel id, or leave blank for auto-rotation |
 | `scheduleAt` | | ISO timestamp; omit/`now` = upload ASAP |
+| `selfDeclaredMadeForKids` | YouTube only | Boolean (`true`/`false`); must be set before a YouTube job can be approved |
 
 ### Bulk publishing to YouTube and Instagram
 
@@ -358,7 +392,7 @@ channel token — *but the daily quota pool is shared by everything the project
 does*. The practical levers:
 
 | Lever | Effect |
-|-------|--------|
+| ------- | -------- |
 | **Multiple channels per project** | each channel still shares the project's 10k units/day by default |
 | **Multiple GCP projects** (one OAuth client per project, multiple channels) | each project gets its own 10k/day → real quota multiplication |
 | **Google quota increase** | request via Cloud Console support; state "video upload" and expected volume |
@@ -381,20 +415,20 @@ UI — are all implemented and live. Verified green: `npm test` (50/50) and a li
 Postgres run (clean DB: 0 rotation jobs/artifacts).
 
 | Method | Path | Description |
-|--------|------|-------------|
-| GET    | `/api/folders` | List watched folders + item counts + `status` |
-| POST   | `/api/folders` | Add a folder (`{ path, scanInterval? }`) — validates it's an absolute directory, then scans |
+| -------- | ------ | ------------- |
+| GET | `/api/folders` | List watched folders + item counts + `status` |
+| POST | `/api/folders` | Add a folder (`{ path, scanInterval? }`) — validates it's an absolute directory, then scans |
 | DELETE | `/api/folders/:id` | Remove a folder (stops future watches) |
-| POST   | `/api/folders/:id/rescan` | Re-scan: imports new files, dedupes by sha256, refreshes existing |
-| GET    | `/api/folders/:id/items` | List detected files (`filename`, `sizeBytes`, `sha256`, `status`) |
-| GET    | `/api/folders/:id/rules` | List a folder's rotation rules (for the editor) |
-| POST   | `/api/folders/:id/rules` | Create a per-channel rotation rule |
-| PATCH  | `/api/rules/:id` | Update frequency/time/pool mode/template/active |
+| POST | `/api/folders/:id/rescan` | Re-scan: imports new files, dedupes by sha256, refreshes existing |
+| GET | `/api/folders/:id/items` | List detected files (`filename`, `sizeBytes`, `sha256`, `status`) |
+| GET | `/api/folders/:id/rules` | List a folder's rotation rules (for the editor) |
+| POST | `/api/folders/:id/rules` | Create a per-channel rotation rule |
+| PATCH | `/api/rules/:id` | Update frequency/time/pool mode/template/active |
 | DELETE | `/api/rules/:id` | Stop a rule (keeps scheduled jobs; cascades assignments) |
-| GET    | `/api/rules/:id/assignments` | Planned/scheduled assignments for a rule |
-| GET    | `/api/rules/:id/slots?from=&count=` | Preview upcoming slots (open / assigned) |
-| POST   | `/api/rotation/plan` | Run one planning tick now — assigns next unfilled slots, creates jobs within 72h |
-| POST   | `/api/rotation/cleanup` | Run the orphan-cleanup pass now (`{ removed, bytes, errors }`)
+| GET | `/api/rules/:id/assignments` | Planned/scheduled assignments for a rule |
+| GET | `/api/rules/:id/slots?from=&count=` | Preview upcoming slots (open / assigned) |
+| POST | `/api/rotation/plan` | Run one planning tick now — assigns next unfilled slots, creates jobs within 72h |
+| POST | `/api/rotation/cleanup` | Run the orphan-cleanup pass now (`{ removed, bytes, errors }`)
 
 **Rule fields:** `channelId` (must be a connected channel), `frequency`
 (`daily` | `every_n_days` | `weekdays`), `intervalN` (for `every_n_days`),
@@ -429,19 +463,53 @@ live pending-rotation badge. The one remaining gap is a dedicated in-queue row-l
 scheduler control panel (per-slot publish/cancel); the underlying `GET /api/rules/:id/slots`
 endpoint already powers it.
 
-## DB Explorer (admin, read-only)
+## DB Explorer (authenticated, read-only)
 
-A **Database Explorer** tab in the UI lets a signed-in admin run arbitrary
+A **Database Explorer** tab in the UI lets a signed-in user run supported
 **read-only** SQL against the configured database (Postgres in Docker, SQLite
 on the host).
 
 - `POST /api/explorer/query` `{ sql }` → `{ columns, rows, rowCount, truncated }`
   (requires the auth session; same cookie as the rest of the app).
-- **Safety:** the route enforces **SELECT-only** — the first keyword must be
+- **Safety:** the route accepts a single read statement — the first keyword must be
   `SELECT`/`WITH`/`SHOW`/`EXPLAIN`/`VALUES`/`PRAGMA`; a single trailing `;` is
-  stripped, but `;` elsewhere (stacked statements) and `INSERT/UPDATE/DELETE/DROP/ALTER/CREATE/…`
-  are rejected with `400` *before* they reach the driver. Results are capped at
-  1000 rows (`truncated: true` when more exist).
+  stripped, but stacked statements and write/transaction keywords are rejected
+  with `400` before execution. SQLite queries run in an OS-terminable,
+  read-only process; PostgreSQL queries run inside a read-only transaction.
+  Ad-hoc query results have a configurable timeout (`EXPLORER_QUERY_TIMEOUT_MS`,
+  default 2000 ms) and row cap (`EXPLORER_MAX_ROWS`, default 1000); table
+  browsing is additionally capped at 100 rows. Sensitive columns are
+  redacted from table browsing and direct sensitive-column references are
+  rejected. Each request records actor, source IP, operation, outcome, and a
+  SHA-256 query fingerprint without storing query text.
+- **Limitations:** the current authentication model has no dedicated
+  `db_explorer` permission or MFA-fresh-session check. PostgreSQL still uses the
+  application DB credential, not a separately provisioned read-only role.
+
+## Publishing asset integrity
+
+Newly queued uploads persist a streaming SHA-256 checksum with the job. The
+worker rechecks the managed file immediately before publishing; rotation jobs
+compare against the canonical `media_assets` checksum. Missing/unreadable files
+and checksum mismatches fail with an `asset_unavailable` reason before a
+provider call or quota debit. Existing manually queued jobs without a recorded
+checksum establish one on their first successful preflight; this compatibility
+fallback cannot detect changes that occurred before the deployment.
+
+## Worker execution history
+
+`GET /api/videos/operations/summary` exposes a bounded queue snapshot (counts by
+job state, oldest pending age, the next ten pending jobs, active attempts, and
+attempts whose worker has no fresh heartbeat). `queueDegraded` is true when a
+stale attempt is detected; it is an operator signal, not an automatic retry.
+Each claimed worker execution is recorded in `job_attempts` with attempt number,
+worker ID, destination, timestamps, terminal/retry outcome, classified error,
+and YouTube quota consumed when known. `GET /api/videos/:id/attempts` returns
+that job's attempt history without changing the existing job response contract.
+An attempt left `running` indicates the worker ended before it could persist an
+outcome; it does not prove whether a provider accepted the request and requires
+provider-state reconciliation before retrying.
+
 - **UI:** `/#` explorer tab → SQL textarea (seeded with
   `SELECT id,email,name FROM users …`) + Run + a scrollable results table;
   re-runs automatically when you switch to the tab.

@@ -11,6 +11,7 @@ services:
       DB_DRIVER: pg
       DATABASE_URL: postgres://postgres:postgres@postgres:5432/scheduler
       DRY_RUN: "false"
+      TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:-}
     secrets:
       - google_creds
     volumes:
@@ -33,6 +34,7 @@ services:
       DB_DRIVER: pg
       DATABASE_URL: postgres://postgres:postgres@postgres:5432/scheduler
       DRY_RUN: "false"
+      TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:-}
     secrets:
       - google_creds
     volumes:

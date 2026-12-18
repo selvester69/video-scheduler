@@ -2,8 +2,10 @@ import express from "express";
 import cors from "cors";
 import path from "path";
 import { fileURLToPath } from "url";
-import { existsSync, mkdirSync } from "fs";
+import { constants, existsSync, mkdirSync } from "fs";
+import { access } from "fs/promises";
 import { config } from "./config.js";
+import { tokenVaultStatus } from "./services/token-vault.js";
 import { initDb, db, queries, nowSec } from "./db.js";
 import authRouter from "./routes/auth.js";
 import jobsRouter from "./routes/jobs.js";
@@ -69,8 +71,21 @@ app.get("/api/media/:filename", requireAuth, (req, res, next) => {
 });
 
 // API
+const liveness = (_req, res) => {
+  res.json({
+    status: "ok",
+    time: new Date().toISOString(),
+    uptime: Math.round((Date.now() - STARTED_AT) / 1000),
+  });
+};
+app.get("/health", liveness);
 app.get("/api/health", async (_req, res) => {
-  const row = await db.prepare("SELECT COUNT(*) AS n FROM channels").get();
+  let row;
+  try {
+    row = await db.prepare("SELECT COUNT(*) AS n FROM channels").get();
+  } catch {
+    return res.status(503).json({ status: "unhealthy", reason: "database_unavailable" });
+  }
   res.json({
     status: "ok",
     time: new Date().toISOString(),
@@ -78,6 +93,46 @@ app.get("/api/health", async (_req, res) => {
     dbDriver: config.dbDriver,
     channels: Number(row?.n) || 0,
     uptime: Math.round((Date.now() - STARTED_AT) / 1000),
+  });
+});
+app.get("/ready", async (_req, res) => {
+  const checks = {
+    database: { status: "unavailable" },
+    assetStore: { status: "unavailable" },
+    worker: { status: "unavailable" },
+    tokenVault: tokenVaultStatus(),
+  };
+
+  try {
+    await db.prepare("SELECT 1 AS ok").get();
+    checks.database = { status: "ready" };
+  } catch {
+    checks.database = { status: "unavailable" };
+  }
+
+  try {
+    await access(config.storageRoot, constants.R_OK | constants.W_OK);
+    checks.assetStore = { status: "ready" };
+  } catch {
+    checks.assetStore = { status: "unavailable" };
+  }
+
+  try {
+    const heartbeat = await queries.latestRunningWorkerHeartbeat.get();
+    const ageSeconds = heartbeat ? Math.max(0, nowSec() - Number(heartbeat.last_seen_at)) : null;
+    const staleAfterSeconds = Math.ceil(config.worker.heartbeatStaleMs / 1000);
+    checks.worker = heartbeat && ageSeconds <= staleAfterSeconds
+      ? { status: "ready", workerId: heartbeat.worker_id, heartbeatAgeSeconds: ageSeconds }
+      : { status: "unavailable", heartbeatAgeSeconds: ageSeconds, staleAfterSeconds };
+  } catch {
+    checks.worker = { status: "unavailable" };
+  }
+
+  const ready = Object.values(checks).every((check) => check.status === "ready");
+  res.status(ready ? 200 : 503).json({
+    status: ready ? "ready" : "not_ready",
+    time: new Date().toISOString(),
+    checks,
   });
 });
 app.use("/api/auth", sessionRouter);   // /register /login /logout /profile (profile gated internally)

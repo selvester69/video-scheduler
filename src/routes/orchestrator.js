@@ -425,10 +425,34 @@ router.post("/tasks/:id/skip", async (req, res) => {
 
 router.post("/tasks/:id/approve", async (req, res) => {
   try {
+    const waitingTask = await db.prepare(`SELECT platform, made_for_kids FROM jobs
+      WHERE id = @id AND status = 'pending' AND orchestrator_approval_status = 'waiting'`)
+      .get({ id: req.params.id });
+    if (!waitingTask) return res.status(409).json({ error: "Task is not waiting for approval" });
+
+    const needsAudienceDeclaration = (task) =>
+      (task.platform || "youtube") === "youtube" && task.made_for_kids !== 0 && task.made_for_kids !== 1;
+    if (needsAudienceDeclaration(waitingTask)) {
+      await writeAction({ jobId: req.params.id, actionType: "approval_blocked", actor: "operator",
+        result: "rejected", reason: "YouTube audience declaration is required before approval" });
+      return res.status(409).json({ error: "YouTube audience declaration is required before approval" });
+    }
+
     const result = await db.prepare(`UPDATE jobs SET orchestrator_approval_status = 'approved', orchestrator_selected_at = @now,
-      updated_at = @now WHERE id = @id AND status = 'pending' AND orchestrator_approval_status = 'waiting'`)
+      updated_at = @now WHERE id = @id AND status = 'pending' AND orchestrator_approval_status = 'waiting'
+      AND (COALESCE(platform, 'youtube') <> 'youtube' OR made_for_kids IN (0, 1))`)
       .run({ id: req.params.id, now: nowSec() });
-    if (!result.changes) return res.status(409).json({ error: "Task is not waiting for approval" });
+    if (!result.changes) {
+      const currentTask = await db.prepare(`SELECT platform, made_for_kids FROM jobs
+        WHERE id = @id AND status = 'pending' AND orchestrator_approval_status = 'waiting'`)
+        .get({ id: req.params.id });
+      if (currentTask && needsAudienceDeclaration(currentTask)) {
+        await writeAction({ jobId: req.params.id, actionType: "approval_blocked", actor: "operator",
+          result: "rejected", reason: "YouTube audience declaration is required before approval" });
+        return res.status(409).json({ error: "YouTube audience declaration is required before approval" });
+      }
+      return res.status(409).json({ error: "Task is not waiting for approval" });
+    }
     await writeAction({ jobId: req.params.id, actionType: "approved", actor: "operator", result: "approved", reason: "Task approved for the existing upload worker" });
     res.json({ success: true, id: req.params.id, approvalStatus: "approved" });
   } catch (error) { res.status(500).json({ error: error.message || "Could not approve task" }); }

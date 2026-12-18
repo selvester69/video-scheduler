@@ -12,16 +12,36 @@
  *   - the folder watcher (chokidar) + its polling safety net.
  * None of this touches Google, so it co-locates cleanly here.
  */
-import { initDb, nowSec } from "./db.js";
-import { start, stop } from "./services/scheduler.js";
+import { initDb, nowSec, queries } from "./db.js";
+import { setWorkerIdentity, start, stop } from "./services/scheduler.js";
 import { startWatchers, stopWatchers } from "./services/watcher.js";
 import { plan, cleanOrphanedMedia, HORIZON_HOURS } from "./services/rotation-planner.js";
 import { config } from "./config.js";
+import { randomUUID } from "node:crypto";
 
 await initDb();
 console.log(`[worker] config: dryRun=${config.dryRun}, tick=${config.worker.tickMs}ms, ` +
             `maxConcurrent=${config.worker.maxConcurrent}/${config.worker.perChannelMaxConcurrent} ` +
             `(per-ch)`);
+
+const workerId = randomUUID();
+setWorkerIdentity(workerId);
+let heartbeatTimer = null;
+const writeHeartbeat = async (status = "running") => {
+  try {
+    await queries.upsertWorkerHeartbeat.run({
+      workerId,
+      lastSeenAt: nowSec(),
+      status,
+    });
+  } catch (error) {
+    console.error("[worker] heartbeat write failed:", error.message);
+  }
+};
+
+await writeHeartbeat();
+heartbeatTimer = setInterval(() => writeHeartbeat(), config.worker.heartbeatMs);
+heartbeatTimer.unref?.();
 
 let planTimer = null;
 let cleanupTimer = null;
@@ -50,6 +70,8 @@ const handle = (signal) => {
   console.log(`\n[worker] received ${signal}, shutting down…`);
   stop(); // upload loop
   stopWatchers(); // chokidar + polling safety net
+  if (heartbeatTimer) clearInterval(heartbeatTimer);
+  writeHeartbeat("stopping");
   if (planTimer) clearInterval(planTimer);
   if (cleanupTimer) clearInterval(cleanupTimer);
   // Give in-flight uploads a moment, then exit.

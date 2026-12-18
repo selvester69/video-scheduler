@@ -20,6 +20,10 @@ import { fromGoogleError, RateLimitError, AuthError, FatalUploadError } from "./
 export async function uploadJob(job, channel) {
   if (config.dryRun) return dryRunUpload(job, channel);
 
+  if (job.made_for_kids !== 0 && job.made_for_kids !== 1) {
+    throw new FatalUploadError("YouTube audience declaration is required before upload");
+  }
+
   const youtube = youtubeForChannel(channel);
   const filePath = path.join(config.storageRoot, job.filename);
   if (!fs.existsSync(filePath)) {
@@ -59,7 +63,7 @@ export async function uploadJob(job, channel) {
           },
           status: {
             privacyStatus: job.privacy || "private",
-            madeForKids: false,
+            madeForKids: Boolean(job.made_for_kids),
           },
         },
         media: {

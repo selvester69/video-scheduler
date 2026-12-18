@@ -39,6 +39,7 @@ export const config = {
   dbPath: process.env.DB_PATH || "./data/scheduler.db",
   storageRoot: process.env.STORAGE_ROOT || "./storage",
   dryRun: parseBool(process.env.DRY_RUN, false),
+  tokenEncryptionKey: process.env.TOKEN_ENCRYPTION_KEY || "",
 
   google: {
     // Supports both the Google "web" shape ({web:{client_id,client_secret}})
@@ -81,6 +82,8 @@ export const config = {
     perChannelMaxConcurrent: parseInt(process.env.PER_CHANNEL_MAX_CONCURRENT || "1", 10),
     // How often the worker runs the rotation Assignment Planner tick.
     planIntervalMs: parseInt(process.env.PLAN_INTERVAL_MS || String(5 * 60 * 1000), 10),
+    heartbeatMs: parseInt(process.env.WORKER_HEARTBEAT_MS || "5000", 10),
+    heartbeatStaleMs: parseInt(process.env.WORKER_HEARTBEAT_STALE_MS || "15000", 10),
   },
   // Folder watcher (Phase 2)
   watcher: {
@@ -108,6 +111,11 @@ export const config = {
     backoffBase: parseInt(process.env.BACKOFF_BASE || "15", 10),
     backoffMax: parseInt(process.env.BACKOFF_MAX || "3600", 10),
     maxRetries: parseInt(process.env.MAX_RETRIES || "8", 10),
+  },
+
+  explorer: {
+    queryTimeoutMs: parseInt(process.env.EXPLORER_QUERY_TIMEOUT_MS || "2000", 10),
+    maxRows: parseInt(process.env.EXPLORER_MAX_ROWS || "1000", 10),
   },
 
   upload: {

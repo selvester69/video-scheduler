@@ -15,9 +15,25 @@
  */
 import { config } from "./config.js";
 import { existsSync, mkdirSync } from "fs";
-import { dirname } from "path";
+import { dirname, resolve } from "path";
+import { fork } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import {
+  decryptCredentialRow,
+  encryptCredential,
+  encryptCredentialParams,
+  isVaultValue,
+} from "./services/token-vault.js";
 
 export const nowSec = () => Math.floor(Date.now() / 1000);
+
+function secureStatement(sql, statement) {
+  return {
+    run: async (...args) => statement.run(...args.map(encryptCredentialParams)),
+    get: async (...args) => decryptCredentialRow(await statement.get(...args)),
+    all: async (...args) => decryptCredentialRow(await statement.all(...args)),
+  };
+}
 
 // Portable schema (epoch columns are BIGINT; SQLite treats BIGINT as INTEGER).
 // Timestamps are always supplied by the app, so there's no dialect-specific
@@ -59,12 +75,14 @@ CREATE TABLE IF NOT EXISTS jobs (
   tags          TEXT NOT NULL DEFAULT '',
   category      TEXT,
   privacy       TEXT NOT NULL DEFAULT 'private',
+  made_for_kids INTEGER,
   platform      TEXT NOT NULL DEFAULT 'youtube',
   format        TEXT NOT NULL DEFAULT 'video',
   instagram_account_id TEXT,
   facebook_page_id TEXT,
   history_hidden_at BIGINT,
   campaign_id   TEXT,
+  asset_sha256  TEXT,
   orchestrator_approval_status TEXT NOT NULL DEFAULT 'approved',
   orchestrator_selected_at BIGINT,
   orchestrator_deferred_until BIGINT,
@@ -271,6 +289,46 @@ CREATE TABLE IF NOT EXISTS orchestrator_workflows (
   updated_at BIGINT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS worker_heartbeats (
+  worker_id TEXT PRIMARY KEY,
+  last_seen_at BIGINT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'running'
+);
+
+CREATE TABLE IF NOT EXISTS job_attempts (
+  id TEXT PRIMARY KEY,
+  job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  attempt_number INTEGER NOT NULL,
+  worker_id TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  destination_id TEXT,
+  status TEXT NOT NULL,
+  error_class TEXT,
+  error_message TEXT,
+  budget_consumed INTEGER NOT NULL DEFAULT 0,
+  started_at BIGINT NOT NULL,
+  completed_at BIGINT,
+  UNIQUE(job_id, attempt_number)
+);
+CREATE INDEX IF NOT EXISTS idx_job_attempts_job_time
+  ON job_attempts(job_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_job_attempts_status_time
+  ON job_attempts(status, started_at DESC);
+
+CREATE TABLE IF NOT EXISTS explorer_audit (
+  id TEXT PRIMARY KEY,
+  request_id TEXT NOT NULL,
+  actor_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  query_hash TEXT NOT NULL,
+  source_ip TEXT,
+  outcome TEXT NOT NULL,
+  row_count INTEGER,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_explorer_audit_actor_time
+  ON explorer_audit(actor_id, created_at);
+
 CREATE INDEX IF NOT EXISTS idx_items_folder    ON source_items(folder_id);
 CREATE INDEX IF NOT EXISTS idx_rules_folder    ON rotation_rules(folder_id);
 CREATE INDEX IF NOT EXISTS idx_assign_rule     ON rotation_assignments(rule_id, status, scheduled_at);
@@ -285,6 +343,7 @@ async function sqliteDriver() {
   const dir = dirname(config.dbPath);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   const db = new Database(config.dbPath);
+  const explorerDbPath = resolve(config.dbPath);
   db.pragma("journal_mode = WAL");
   db.pragma("busy_timeout = 5000");
   db.pragma("foreign_keys = ON");
@@ -296,19 +355,43 @@ async function sqliteDriver() {
     all: async (...a) => s.all(...a),
   });
   return {
-    prepare: (sql) => stmt(db.prepare(sql)),
+    prepare: (sql) => secureStatement(sql, stmt(db.prepare(sql))),
     exec: async (sql) => { db.exec(sql); },
-    // Raw ad-hoc SQL, read-only by contract (the /api/explorer route enforces
-    // SELECT-only BEFORE it reaches here). Returns { columns, rows, rowCount }.
-    queryRaw: async (sql) => {
-      const st = db.prepare(sql);
-      const rows = st.all();
-      const cols = (st.columns() || []).map((c) => c.name);
-      return {
-        columns: cols.length ? cols : (rows.length ? Object.keys(rows[0]) : []),
-        rows,
-        rowCount: rows.length,
+    // Explorer SQL runs in a separate read-only process so its native SQLite
+    // statement can be terminated on timeout without blocking the API loop.
+    queryRaw: async (sql, { timeoutMs = 2000, maxRows = 1000 } = {}) => new Promise((resolveResult, reject) => {
+      const child = fork(fileURLToPath(new URL("./services/sqlite-explorer-worker.js", import.meta.url)), [], {
+        execArgv: [],
+        stdio: ["ignore", "ignore", "ignore", "ipc"],
+      });
+      let settled = false;
+      const exited = new Promise((resolveExit) => child.once("exit", resolveExit));
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        child.kill("SIGKILL");
+        exited.then(() => reject(new Error("query timed out")));
+      }, timeoutMs);
+      const finish = (callback, value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        callback(value);
       };
+      child.once("message", (message) => {
+        if (message.error) return finish(reject, new Error(message.error));
+        finish(resolveResult, message.result);
+      });
+      child.once("error", (error) => finish(reject, error));
+      child.once("exit", (code) => {
+        finish(reject, new Error(code === 0 ? "read-only query worker returned no result" : "read-only query worker failed"));
+      });
+      child.send({ dbPath: explorerDbPath, sql, maxRows });
+    }),
+    insertExplorerAudit: async (entry) => {
+      await db.prepare(`INSERT INTO explorer_audit
+        (id, request_id, actor_id, action, query_hash, source_ip, outcome, row_count, created_at)
+        VALUES (@id, @requestId, @actorId, @action, @queryHash, @sourceIp, @outcome, @rowCount, @createdAt)`).run(entry);
     },
     close: async () => db.close(),
     raw: db,
@@ -373,28 +456,51 @@ async function pgDriver() {
   const runQuery = (sql, params) => pool.query(compile(sql, params));
 
   return {
-    prepare: (sql) => ({
+    prepare: (sql) => secureStatement(sql, ({
       run: async (p) => {
         const r = await runQuery(sql, p);
         return { changes: r.rowCount, lastInsertRowid: r.rows?.[0]?.id ?? null };
       },
       get: async (p) => (await runQuery(sql, p)).rows[0],
       all: async (p) => (await runQuery(sql, p)).rows,
-    }),
+    })),
     exec: async (sql) => {
       for (const s of sql.split(";").map((x) => x.trim()).filter(Boolean)) {
         await pool.query(s);
       }
     },
-    // Raw ad-hoc SQL, read-only by contract (the /api/explorer route enforces
-    // SELECT-only BEFORE it reaches here). Returns { columns, rows, rowCount }.
-    queryRaw: async (sql) => {
-      const r = await runQuery(sql);
-      return {
-        columns: (r.fields || []).map((f) => f.name),
-        rows: r.rows,
-        rowCount: r.rowCount != null ? r.rowCount : r.rows.length,
-      };
+    // Explorer SQL uses a read-only transaction and a database-side timeout.
+    queryRaw: async (sql, { timeoutMs = 2000, maxRows = 1000, statementType = "SELECT" } = {}) => {
+      const client = await pool.connect();
+      let transactionOpen = false;
+      try {
+        await client.query("BEGIN READ ONLY");
+        transactionOpen = true;
+        await client.query(`SET LOCAL statement_timeout = '${Math.max(1, Math.floor(timeoutMs))}ms'`);
+        const boundedSql = ["SELECT", "WITH", "VALUES"].includes(statementType)
+          ? `SELECT * FROM (${sql}) AS explorer_result LIMIT ${Math.max(1, Math.floor(maxRows)) + 1}`
+          : sql;
+        const r = await client.query(compile(boundedSql));
+        await client.query("COMMIT");
+        transactionOpen = false;
+        return {
+          columns: (r.fields || []).map((f) => f.name),
+          rows: r.rows,
+          rowCount: r.rowCount != null ? r.rowCount : r.rows.length,
+        };
+      } catch (error) {
+        if (transactionOpen) {
+          try { await client.query("ROLLBACK"); } catch {}
+        }
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+    insertExplorerAudit: async (entry) => {
+      await runQuery(`INSERT INTO explorer_audit
+        (id, request_id, actor_id, action, query_hash, source_ip, outcome, row_count, created_at)
+        VALUES (@id, @requestId, @actorId, @action, @queryHash, @sourceIp, @outcome, @rowCount, @createdAt)`, entry);
     },
     close: async () => pool.end(),
   };
@@ -404,11 +510,16 @@ async function pgDriver() {
 export const queries = {};   // populated by initDb() (populated in place)
 export let db = null;        // set by initDb(); live binding for static importers
 
-// Ad-hoc read-only SQL for the DB Explorer UI. The caller (route) is responsible
-// for enforcing SELECT-only; this just executes and returns { columns, rows, rowCount }.
-export async function rawQuery(sql) {
+// Ad-hoc read-only SQL for the DB Explorer UI. The route validates statement
+// shape; each driver independently enforces read-only execution and timeout.
+export async function rawQuery(sql, options) {
   if (!db) throw new Error("database not initialized");
-  return db.queryRaw(sql);
+  return db.queryRaw(sql, options);
+}
+
+export async function recordExplorerAudit(entry) {
+  if (!driver?.insertExplorerAudit) throw new Error("database not initialized");
+  return driver.insertExplorerAudit(entry);
 }
 
 export async function initDb() {
@@ -433,6 +544,8 @@ export async function initDb() {
     `ALTER TABLE jobs ADD COLUMN facebook_page_id TEXT`,
     `ALTER TABLE jobs ADD COLUMN history_hidden_at BIGINT`,
     `ALTER TABLE jobs ADD COLUMN campaign_id TEXT`,
+    `ALTER TABLE jobs ADD COLUMN asset_sha256 TEXT`,
+    `ALTER TABLE jobs ADD COLUMN made_for_kids INTEGER`,
     `ALTER TABLE jobs ADD COLUMN orchestrator_approval_status TEXT NOT NULL DEFAULT 'approved'`,
     `ALTER TABLE jobs ADD COLUMN orchestrator_selected_at BIGINT`,
     `ALTER TABLE jobs ADD COLUMN orchestrator_deferred_until BIGINT`,
@@ -445,6 +558,32 @@ export async function initDb() {
   for (const sql of migrations) {
     try { await driver.exec(sql); }
     catch (e) { /* column/index already present — OK */ }
+  }
+
+  // Re-encrypt existing credentials in place when the vault key is configured.
+  // Each update is idempotent, so an interrupted startup safely resumes next time.
+  if (config.tokenEncryptionKey && /^[\da-f]{64}$/i.test(config.tokenEncryptionKey)) {
+    const credentialColumns = [
+      ["channels", ["google_client_secret", "access_token", "refresh_token"]],
+      ["instagram_accounts", ["access_token"]],
+      ["facebook_pages", ["access_token"]],
+    ];
+    for (const [table, columns] of credentialColumns) {
+      const selectedColumns = ["id", ...columns].join(", ");
+      const records = await driver.prepare(`SELECT ${selectedColumns} FROM ${table}`).all();
+      const update = driver.prepare(`UPDATE ${table} SET ${columns.map((column) => `${column} = @${column}`).join(", ")} WHERE id = @id`);
+      for (const record of records) {
+        const credentials = Object.fromEntries(columns.map((column) => [
+          column,
+          typeof record[column] === "string" && !isVaultValue(record[column])
+            ? encryptCredential(record[column])
+            : record[column],
+        ]));
+        if (Object.entries(credentials).some(([column, value]) => value !== record[column])) {
+          await update.run({ id: record.id, ...credentials });
+        }
+      }
+    }
   }
 
   // Build the statement set AFTER schema exists (sqlite validates INSERT
@@ -467,8 +606,14 @@ export async function initDb() {
   queries.updateUser = S(`UPDATE users SET email = COALESCE(@email, email), name = COALESCE(@name, name), avatar = COALESCE(@avatar, avatar), updated_at = @updatedAt WHERE id = @id RETURNING id, email, name, avatar, created_at`);
   queries.userCount = S(`SELECT COUNT(*) AS n FROM users`);
 
+  queries.upsertWorkerHeartbeat = S(`INSERT INTO worker_heartbeats (worker_id, last_seen_at, status)
+    VALUES (@workerId, @lastSeenAt, @status)
+    ON CONFLICT(worker_id) DO UPDATE SET last_seen_at = excluded.last_seen_at, status = excluded.status`);
+  queries.latestRunningWorkerHeartbeat = S(`SELECT worker_id, last_seen_at
+    FROM worker_heartbeats WHERE status = 'running' ORDER BY last_seen_at DESC LIMIT 1`);
+
   queries.insertJob = S(`INSERT INTO jobs (id, channel_id, filename, title, description, hashtags, tags, category, privacy, scheduled_at, priority, next_retry_at, status, created_at, updated_at) VALUES (@id, @channelId, @filename, @title, @description, @hashtags, @tags, @category, @privacy, @scheduledAt, @priority, @nextRetryAt, @status, @created, @updated)`);
-  queries.insertPlatformJob = S(`INSERT INTO jobs (id, channel_id, filename, title, description, hashtags, tags, category, privacy, platform, format, instagram_account_id, facebook_page_id, scheduled_at, priority, next_retry_at, status, created_at, updated_at) VALUES (@id, @channelId, @filename, @title, @description, @hashtags, @tags, @category, @privacy, @platform, @format, @instagramAccountId, @facebookPageId, @scheduledAt, @priority, @nextRetryAt, @status, @created, @updated)`);
+  queries.insertPlatformJob = S(`INSERT INTO jobs (id, channel_id, filename, title, description, hashtags, tags, category, privacy, made_for_kids, platform, format, instagram_account_id, facebook_page_id, scheduled_at, priority, next_retry_at, status, created_at, updated_at, asset_sha256, orchestrator_approval_status) VALUES (@id, @channelId, @filename, @title, @description, @hashtags, @tags, @category, @privacy, @madeForKids, @platform, @format, @instagramAccountId, @facebookPageId, @scheduledAt, @priority, @nextRetryAt, @status, @created, @updated, @assetSha256, @approvalStatus)`);
   queries.claimJob = S(`UPDATE jobs SET status = 'uploading', updated_at = @now WHERE id = @id AND status = 'pending'
     AND orchestrator_approval_status = 'approved'
     AND (orchestrator_deferred_until IS NULL OR orchestrator_deferred_until <= @now) RETURNING *`);
@@ -488,6 +633,18 @@ export async function initDb() {
   queries.requeueJob = S(`UPDATE jobs SET status = 'pending', retry_count = retry_count + 1, next_retry_at = @nextRetryAt, channel_id = @channelId, last_error = @lastError, updated_at = @updatedAt WHERE id = @id`);
   queries.markDone = S(`UPDATE jobs SET status = 'done', retry_count = @retryCount, last_error = NULL, updated_at = @updatedAt WHERE id = @id`);
   queries.findJob = S(`SELECT * FROM jobs WHERE id = @id`);
+  queries.nextJobAttemptNumber = S(`SELECT COALESCE(MAX(attempt_number), 0) + 1 AS attempt_number FROM job_attempts WHERE job_id = @jobId`);
+  queries.insertJobAttempt = S(`INSERT INTO job_attempts
+    (id, job_id, attempt_number, worker_id, platform, destination_id, status, started_at)
+    VALUES (@id, @jobId, @attemptNumber, @workerId, @platform, @destinationId, 'running', @startedAt)`);
+  queries.finishJobAttempt = S(`UPDATE job_attempts SET status = @status, error_class = @errorClass,
+    error_message = @errorMessage, budget_consumed = @budgetConsumed, completed_at = @completedAt
+    WHERE id = @id AND status = 'running'`);
+  queries.listJobAttempts = S(`SELECT id, job_id, attempt_number, worker_id, platform, destination_id,
+    status, error_class, error_message, budget_consumed, started_at, completed_at
+    FROM job_attempts WHERE job_id = @jobId ORDER BY attempt_number DESC`);
+  queries.findMediaAssetIntegrity = S(`SELECT sha256, size_bytes FROM media_assets WHERE id = @id`);
+  queries.setJobAssetSha256 = S(`UPDATE jobs SET asset_sha256 = @assetSha256 WHERE id = @id AND asset_sha256 IS NULL`);
   queries.clearUploadHistory = S(`UPDATE jobs SET history_hidden_at = @hiddenAt
     WHERE history_hidden_at IS NULL AND status IN ('done', 'failed', 'exhausted', 'deleted')`);
   queries.findInstagramAccount = S(`SELECT * FROM instagram_accounts WHERE id = @id`);
