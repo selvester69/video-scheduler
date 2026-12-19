@@ -117,6 +117,7 @@ router.get("/google/callback", async (req, res) => {
  */
 router.get("/profile", requireAuth, async (req, res) => {
   const user = await queries.findUserById.get({ id: req.user.sub });
+  if (!user) return res.status(401).json({ error: "Account no longer exists. Please sign in again." });
   res.json(safeUser(user));
 });
 

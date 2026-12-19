@@ -135,6 +135,14 @@ require Advanced Access and App Review before accounts outside the app's roles
 can grant it. The API returns at most the 100 most recent app-published videos
 per report.
 
+Instagram Insights show lifetime Reel metrics for Reels published through this
+app in the selected publish-date range. The Instagram Login flow requests
+`instagram_business_manage_insights` in addition to the basic and publishing
+permissions. Reconnect each Instagram account after enabling that permission
+in the Meta app; Advanced Access may be required for accounts outside the app's
+roles. Missing metrics remain unavailable rather than being reported as zero.
+The API returns at most the 100 most recent app-published Reels per report.
+
 ## Quick start (dry-run, no Google account needed)
 
 Dry-run mode lets you validate the whole scheduling + backoff + rotation flow
@@ -280,6 +288,7 @@ Facebook API routes:
 | POST | `/api/videos/history/clear` | Hide completed and past uploads from History while retaining them in Audit Log |
 | GET | `/api/analytics/youtube` | YouTube Analytics by active channel and date range |
 | GET | `/api/analytics/facebook` | Facebook lifetime video views for app-published videos in a date range |
+| GET | `/api/analytics/instagram` | Instagram lifetime Reel insights for app-published Reels in a date range |
 | GET | `/api/videos/:id` | Get a job |
 | DELETE | `/api/videos/:id` | Soft-delete a scheduled (`pending`) job |
 | PATCH | `/api/videos/:id` | Edit a `pending` job's title/description/hashtags/tags/category/privacy/channelId/priority/scheduleAt (the video file itself is not changed — re-schedule a new upload to replace it) |
@@ -369,11 +378,15 @@ staged video.
 Set `INSTAGRAM_APP_ID` and `INSTAGRAM_APP_SECRET` from the Meta developer app.
 Set `INSTAGRAM_CALLBACK_URL` to the exact redirect URI registered in the
 Instagram Login settings (default: `http://localhost:3001/api/instagram/callback`).
-The app requests `instagram_business_basic` and
-`instagram_business_content_publish`; enable the Instagram API with Instagram
+The app requests `instagram_business_basic`,
+`instagram_business_content_publish`, and
+`instagram_business_manage_insights`; enable the Instagram API with Instagram
 Login product and grant those permissions to the app. Development-mode apps
 can only authorize Instagram app-role/tester accounts; public access may require
-Meta App Review and the appropriate access level.
+Meta App Review and the appropriate access level. After granting the Insights
+permission, reconnect the account so its token includes the new scope. The
+Instagram OAuth flow exchanges the authorization code for a short-lived token,
+then exchanges that token for a long-lived token before saving the account.
 
 For publishing, set `APP_PUBLIC_URL` to the public HTTPS origin serving the
 application, for example `https://scheduler.example.com`. Instagram fetches
@@ -539,3 +552,7 @@ POST /api/explorer/query  {"sql":"SELECT id, email, name FROM users ORDER BY cre
 - [ ] **Category/review**: if your content is for kids, set `madeForKids`.
 - [ ] **Rate-limit visibility**: add a `/api/metrics` endpoint exposing
       `quota_used` per channel and the active-concurrency snapshot.
+
+```shell
+./stop.sh && docker compose up -d --build --force-recreate api worker && ./start.sh
+```

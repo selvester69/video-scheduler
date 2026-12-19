@@ -5,7 +5,11 @@ import { createSignedMediaUrl } from "./media-url.js";
 
 const GRAPH_URL = "https://graph.instagram.com";
 const TOKEN_URL = "https://api.instagram.com/oauth/access_token";
-const SCOPES = ["instagram_business_basic", "instagram_business_content_publish"];
+const SCOPES = [
+  "instagram_business_basic",
+  "instagram_business_content_publish",
+  "instagram_business_manage_insights",
+];
 
 async function readJson(response) {
   const body = await response.json().catch(() => ({}));
@@ -65,7 +69,7 @@ export async function connectInstagramAccount(code) {
   }
 
   const longUrl = new URL(`${GRAPH_URL}/access_token`);
-  longUrl.searchParams.set("grant_type", "ig_exchange");
+  longUrl.searchParams.set("grant_type", "ig_exchange_token");
   longUrl.searchParams.set("client_secret", config.instagram.appSecret);
   longUrl.searchParams.set("access_token", shortToken.access_token);
   const longToken = await tokenRequest(longUrl);
@@ -178,6 +182,35 @@ export async function publishReel(job, account) {
   const media = await tokenRequest(permalinkUrl);
   return { mediaId: published.id, permalink: media.permalink || null };
 }
+
+export async function getInstagramMediaInsights(mediaId, account) {
+  const accessToken = await validAccessToken(account);
+  const url = new URL(`${GRAPH_URL}/${encodeURIComponent(mediaId)}/insights`);
+  url.searchParams.set(
+    "metric",
+    [
+      "views",
+      "reach",
+      "likes",
+      "comments",
+      "saved",
+      "shares",
+      "total_interactions",
+      "ig_reels_avg_watch_time",
+      "ig_reels_video_view_total_time",
+    ].join(","),
+  );
+  url.searchParams.set("access_token", accessToken);
+  const result = await tokenRequest(url);
+  const metrics = {};
+  for (const item of result.data || []) {
+    const rawValue = item.total_value?.value ?? item.values?.[0]?.value;
+    const value = Number(rawValue);
+    metrics[item.name] = rawValue != null && Number.isFinite(value) ? value : null;
+  }
+  return metrics;
+}
+
 export async function listInstagramPublishedMedia(account, after = "") {
   const accessToken = await validAccessToken(account);
   const url = new URL(`${GRAPH_URL}/${encodeURIComponent(account.id)}/media`);

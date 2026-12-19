@@ -3093,7 +3093,7 @@
               </select>
             </div>
             <div><label class="field-label" for="madeForKids">YouTube audience <span aria-hidden="true">*</span></label>
-              <select id="madeForKids" name="madeForKids" class="field" required>
+              <select id="madeForKids" name="madeForKids" class="field">
                 <option value="">Choose an audience</option>
                 <option value="false">Not made for kids</option>
                 <option value="true">Made for kids</option>
@@ -3107,10 +3107,14 @@
                 blank to add the upload to the queue now.</span>
             </div>
           </div>
-          <label class="field-label">Channel (blank = auto-select across your channels)</label>
-          <select id="channelId" name="channelId" class="field">
-            <option value="">Auto-select (spreads load across channels)</option>
+          <label class="field-label" for="composeDestination">Publish to</label>
+          <select id="composeDestination" class="field">
+            <option value="auto">Auto-select one YouTube channel</option>
+            <option value="choose">Choose platforms and accounts</option>
+            <option value="all">All connected accounts</option>
           </select>
+          <div id="composeAccounts" hidden style="margin-top:.75rem"></div>
+          <p id="composeDestinationHint" class="muted">Auto-select uses an available YouTube channel.</p>
 
           <button type="submit" id="submitBtn" class="btn-primary" style="margin-top:1rem">
             <span id="submitIcon">✓</span> Upload
@@ -3424,13 +3428,15 @@
             <h2>Insights</h2>
             <p class="muted">Views, comments, and channel performance from connected platforms.</p>
           </div>
-          <button type="button" class="btn-ghost" onclick="loadInsights()">Refresh</button>
+          <button type="button" class="btn-ghost" onclick="refreshActiveInsights()">Refresh</button>
         </div>
         <div class="insights-provider-tabs" role="tablist" aria-label="Analytics platform">
           <button type="button" class="btn-ghost" role="tab" aria-selected="true"
             data-insights-provider="youtube">YouTube</button>
           <button type="button" class="btn-ghost" role="tab" aria-selected="false"
             data-insights-provider="facebook">Facebook</button>
+          <button type="button" class="btn-ghost" role="tab" aria-selected="false"
+            data-insights-provider="instagram">Instagram</button>
         </div>
         <div id="youtubeInsights" role="tabpanel">
           <div class="insights-toolbar">
@@ -3494,6 +3500,26 @@
             <h3>Published video performance</h3>
             <p class="muted">Lifetime view counts for videos published by Castline during the selected date range.</p>
             <div id="facebookInsightsTable"></div>
+          </article>
+        </div>
+        <div id="instagramInsights" class="insights-facebook" role="tabpanel" hidden>
+          <div class="insights-toolbar">
+            <span id="instagramInsightsRange" class="muted">Lifetime Reel insights for Reels published by this app in the selected range</span>
+            <select id="instagramInsightsAccount" class="field" aria-label="Filter by Instagram account">
+              <option value="">All accounts</option>
+            </select>
+          </div>
+          <div id="instagramInsightsStatus" class="muted" aria-live="polite"></div>
+          <div class="insights-kpis">
+            <div class="insights-kpi"><span>Lifetime views</span><strong id="instagramInsightViews">—</strong></div>
+            <div class="insights-kpi"><span>Reach</span><strong id="instagramInsightReach">—</strong></div>
+            <div class="insights-kpi"><span>Likes</span><strong id="instagramInsightLikes">—</strong></div>
+            <div class="insights-kpi"><span>Comments</span><strong id="instagramInsightComments">—</strong></div>
+          </div>
+          <article class="insights-panel">
+            <h3>Published Reel performance</h3>
+            <p class="muted">Lifetime metrics for Reels published through this app during the selected date range.</p>
+            <div id="instagramInsightsTable"></div>
           </article>
         </div>
       </section>
@@ -3943,13 +3969,13 @@
 
     function renderFacebookInsights(data) {
       const pages = data.pages || [];
-      const videos = pages.flatMap((page) => page.videos.map((video) => ({ ...video, pageName: page.name })))
+      const videos = pages.flatMap((page) => (page.videos || []).map((video) => ({ ...video, pageName: page.name })))
         .sort((a, b) => Number(b.publishedAt) - Number(a.publishedAt));
       $("facebookInsightViews").textContent = formatMetric(data.totals.views);
       $("facebookInsightVideos").textContent = formatMetric(data.totals.videos);
       $("facebookInsightPages").textContent = formatMetric(data.availablePageCount);
       $("facebookInsightsRange").textContent = `${data.startDate} – ${data.endDate} · ${data.metricScope}`;
-      const unavailable = pages.flatMap((page) => page.errors.map((error) => ({ pageName: page.name, ...error })));
+      const unavailable = pages.flatMap((page) => (page.errors || []).map((error) => ({ pageName: page.name, ...error })));
       const warning = unavailable.length
         ? `<div class="explorer-empty">Some video insights are unavailable. Confirm Meta <code>read_insights</code> access and reconnect affected Pages.</div>${unavailable.map((item) => `<p class="muted">${escape(item.pageName)} · ${escape(item.title)}: ${escape(item.error)}</p>`).join("")}<p><a class="inline-link" href="${API}/facebook/connect">Reconnect Facebook Pages</a></p>`
         : "";
@@ -3985,19 +4011,82 @@
       }
     };
 
+    function renderInstagramInsights(data) {
+      const accounts = data.accounts || [];
+      const reels = accounts.flatMap((account) => account.reels.map((reel) => ({
+        ...reel,
+        username: account.username,
+      }))).sort((a, b) => Number(b.publishedAt) - Number(a.publishedAt));
+      const displayMetric = (value) => value == null ? "—" : formatMetric(value);
+      $("instagramInsightViews").textContent = displayMetric(data.totals.views);
+      $("instagramInsightReach").textContent = displayMetric(data.totals.reach);
+      $("instagramInsightLikes").textContent = displayMetric(data.totals.likes);
+      $("instagramInsightComments").textContent = displayMetric(data.totals.comments);
+      $("instagramInsightsRange").textContent = `${data.startDate} – ${data.endDate} · ${data.metricScope}`;
+      const unavailable = accounts.flatMap((account) => account.errors
+        .map((error) => ({ username: account.username, ...error })));
+      const warning = unavailable.length
+        ? `<div class="explorer-empty">Some Reel insights are unavailable. Confirm the Instagram insights permission and reconnect affected accounts.</div>${unavailable.map((item) => `<p class="muted">@${escape(item.username)} · ${escape(item.title)}: ${escape(item.error)}</p>`).join("")}<p><a class="inline-link" href="${API}/instagram/connect">Reconnect Instagram account</a></p>`
+        : "";
+      $("instagramInsightsTable").innerHTML = reels.length
+        ? `${warning}<div class="table-wrap"><table class="insights-channel-table"><thead><tr><th>Reel</th><th>Account</th><th>Published</th><th>Views</th><th>Reach</th><th>Likes</th><th>Comments</th><th>Saves</th><th>Shares</th><th>Link</th></tr></thead><tbody>${reels.map((reel) => {
+          const metrics = reel.insights || {};
+          return `<tr><td>${escape(reel.title)}</td><td>@${escape(reel.username)}</td><td>${reel.publishedAt ? new Date(Number(reel.publishedAt) * 1000).toLocaleDateString() : "—"}</td><td>${reel.available ? displayMetric(metrics.views) : "—"}</td><td>${reel.available ? displayMetric(metrics.reach) : "—"}</td><td>${reel.available ? displayMetric(metrics.likes) : "—"}</td><td>${reel.available ? displayMetric(metrics.comments) : "—"}</td><td>${reel.available ? displayMetric(metrics.saved) : "—"}</td><td>${reel.available ? displayMetric(metrics.shares) : "—"}</td><td>${reel.permalink ? `<a class="inline-link" href="${escape(reel.permalink)}" target="_blank" rel="noopener noreferrer">Open</a>` : "—"}</td></tr>`;
+        }).join("")}</tbody></table></div>`
+        : `${warning}<div class="explorer-empty">${accounts.length ? "No Reels were published through this app during this date range." : "No active Instagram accounts are connected. Connect a professional account to load Reel insights."}</div>`;
+      $("instagramInsightsStatus").textContent = data.truncated
+        ? "Showing the 100 most recent Reels in this date range. Shorten the range to see a smaller set."
+        : "Insights may be delayed by Meta. Missing metrics are shown as unavailable, not zero.";
+    }
+
+    window.loadInstagramInsights = async function () {
+      const status = $("instagramInsightsStatus");
+      if (!status) return;
+      status.textContent = "Loading Instagram Reel insights…";
+      const accountSelect = $("instagramInsightsAccount");
+      const selectedAccount = accountSelect.value;
+      const accounts = (window._instagramAccounts || []).filter((account) => account.active);
+      accountSelect.innerHTML = '<option value="">All accounts</option>' + accounts
+        .map((account) => `<option value="${escape(account.id)}">@${escape(account.username)}</option>`).join("");
+      if (accounts.some((account) => account.id === selectedAccount)) accountSelect.value = selectedAccount;
+      const query = new URLSearchParams({ days: $("insightsDays").value });
+      if (accountSelect.value) query.set("accountId", accountSelect.value);
+      try {
+        const response = await api(`${API}/analytics/instagram?${query}`);
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not load Instagram insights");
+        renderInstagramInsights(data);
+      } catch (error) {
+        status.textContent = error.message;
+        $("instagramInsightsTable").innerHTML = `<div class="pill error"><span class="dot"></span>${escape(error.message)}</div>`;
+        ["instagramInsightViews", "instagramInsightReach", "instagramInsightLikes", "instagramInsightComments"]
+          .forEach((id) => { $(id).textContent = "—"; });
+      }
+    };
+
+    window.refreshActiveInsights = function () {
+      if (!$("instagramInsights").hidden) return window.loadInstagramInsights();
+      if (!$("facebookInsights").hidden) return window.loadFacebookInsights();
+      return window.loadInsights();
+    };
+
     $("insightsDays")?.addEventListener("change", () => {
-      if (!$("facebookInsights").hidden) window.loadFacebookInsights();
+      if (!$("instagramInsights").hidden) window.loadInstagramInsights();
+      else if (!$("facebookInsights").hidden) window.loadFacebookInsights();
       else window.loadInsights();
     });
     $("insightsChannel")?.addEventListener("change", loadInsights);
     $("facebookInsightsPage")?.addEventListener("change", window.loadFacebookInsights);
+    $("instagramInsightsAccount")?.addEventListener("change", window.loadInstagramInsights);
     document.querySelectorAll("[data-insights-provider]").forEach((button) => {
       button.addEventListener("click", () => {
-        const facebook = button.dataset.insightsProvider === "facebook";
+        const provider = button.dataset.insightsProvider;
         document.querySelectorAll("[data-insights-provider]").forEach((tab) => tab.setAttribute("aria-selected", String(tab === button)));
-        $("youtubeInsights").hidden = facebook;
-        $("facebookInsights").hidden = !facebook;
-        if (facebook) window.loadFacebookInsights();
+        $("youtubeInsights").hidden = provider !== "youtube";
+        $("facebookInsights").hidden = provider !== "facebook";
+        $("instagramInsights").hidden = provider !== "instagram";
+        if (provider === "facebook") window.loadFacebookInsights();
+        else if (provider === "instagram") window.loadInstagramInsights();
         else window.loadInsights();
       });
     });
@@ -4048,14 +4137,7 @@
         }
 
         // Schedule form channel dropdown
-        const sel = $("channelId");
-        while (sel.options.length > 1) sel.remove(1);
-        list.forEach(c => {
-          const opt = document.createElement("option");
-          opt.value = c.id;
-          opt.textContent = `${c.name}${c.active ? " (active)" : ""} — ${c.quota_used} used`;
-          sel.appendChild(opt);
-        });
+        renderComposeDestinations();
 
         const box = $("channelList");
         if (!list.length) {
@@ -4547,6 +4629,7 @@
         const status = await response.json();
         if (!response.ok) throw new Error(status.error || "Could not load Instagram accounts");
         window._instagramAccounts = status.accounts || [];
+        renderComposeDestinations();
         window._instagramConnectionStatus = status;
         renderChannelConnectCards();
         renderBulkDestinationOptions();
@@ -4555,6 +4638,7 @@
       } catch (error) {
         console.error("Could not load Instagram accounts:", error.message);
         window._instagramAccounts = [];
+        renderComposeDestinations();
         window._instagramConnectionStatus = { unavailable: true };
         renderChannelConnectCards();
         renderBulkDestinationOptions();
@@ -4568,6 +4652,7 @@
         const status = await response.json();
         if (!response.ok) throw new Error(status.error || "Could not load Facebook Pages");
         window._facebookPages = status.pages || [];
+        renderComposeDestinations();
         window._facebookConnectionStatus = status;
         renderChannelConnectCards();
         renderFacebookPageList();
@@ -4578,6 +4663,7 @@
       } catch (error) {
         console.error("Could not load Facebook Pages:", error.message);
         window._facebookPages = [];
+        renderComposeDestinations();
         window._facebookConnectionStatus = { unavailable: true };
         renderChannelConnectCards();
         renderFacebookPageList(error.message);
@@ -6182,9 +6268,18 @@
     // ---- Auth: profile + logout ----
     async function loadProfile() {
       let j;
-      try { j = await (await api(`${API}/auth/profile`)).json(); }
+      try {
+        const response = await api(`${API}/auth/profile`);
+        if (!response.ok) return;
+        j = await response.json();
+      }
       catch (_) { return; } // 401 → already redirected to /login
       const menu = $("userMenu");
+      if (!j || typeof j !== "object") {
+        menu.textContent = "Account unavailable";
+        $("profile").textContent = "Your account could not be loaded. Please sign in again.";
+        return;
+      }
       menu.innerHTML = `<span class="dot sage"></span><span style="color:var(--color-muted)">Account: ${escape(j.name || j.email)}</span>`;
       $("pName").value = j.name || "";
       $("pEmail").value = j.email || "";
@@ -6217,8 +6312,72 @@
       resetScheduleForm();
     });
 
+    const composeSelectedAccounts = new Set();
+    function composeDestinations() {
+      return [
+        ...(window._channels || []).filter(c => c.active).map(c => ({ key: `youtube:${c.id}`, platform: "youtube", name: c.name })),
+        ...(window._instagramAccounts || []).filter(c => c.active).map(c => ({ key: `instagram:${c.id}`, platform: "instagram", name: c.username })),
+        ...(window._facebookPages || []).filter(c => c.active).map(c => ({ key: `facebook:${c.id}`, platform: "facebook", name: c.name })),
+      ];
+    }
+    function renderComposeDestinations() {
+      const mode = $("composeDestination")?.value;
+      if (!mode) return;
+      const accounts = composeDestinations();
+      const box = $("composeAccounts");
+      box.hidden = mode !== "choose";
+      box.replaceChildren();
+      for (const [platform, title] of [["youtube","YouTube"],["facebook","Facebook Pages"],["instagram","Instagram"]]) {
+        const group = document.createElement("fieldset");
+        group.style.cssText = "border:1px solid var(--border,#ddd);border-radius:8px;margin:.5rem 0;padding:.6rem";
+        const legend = document.createElement("legend");
+        legend.textContent = title;
+        group.append(legend);
+        const entries = accounts.filter(a => a.platform === platform);
+        if (!entries.length) {
+          const note = document.createElement("span");
+          note.className = "muted";
+          note.textContent = "No connected accounts";
+          group.append(note);
+        }
+        entries.forEach(account => {
+          const label = document.createElement("label");
+          label.style.cssText = "display:flex;align-items:center;gap:.5rem;padding:.25rem";
+          const input = document.createElement("input");
+          input.type = "checkbox";
+          input.checked = composeSelectedAccounts.has(account.key);
+          input.addEventListener("change", () => {
+            if (input.checked) composeSelectedAccounts.add(account.key);
+            else composeSelectedAccounts.delete(account.key);
+            updateComposeDestinationHint();
+          });
+          label.append(input, document.createTextNode(account.name));
+          group.append(label);
+        });
+        box.append(group);
+      }
+      updateComposeDestinationHint();
+    }
+    function selectedComposeDestinations() {
+      const mode = $("composeDestination").value;
+      return mode === "auto" ? [] : composeDestinations().filter(a => mode === "all" || composeSelectedAccounts.has(a.key));
+    }
+    function updateComposeDestinationHint() {
+      const mode = $("composeDestination").value;
+      const destinations = selectedComposeDestinations();
+      const hasYoutube = mode === "auto" || destinations.some(a => a.platform === "youtube");
+      $("madeForKids").required = hasYoutube;
+      $("madeForKids").closest("div").hidden = !hasYoutube;
+      $("composeDestinationHint").textContent = mode === "auto"
+        ? "Auto-select uses an available YouTube channel."
+        : `${destinations.length} connected account(s) selected. Each video will be queued once per account.`;
+    }
+    $("composeDestination")?.addEventListener("change", renderComposeDestinations);
+
     function resetScheduleForm() {
       $("scheduleForm").reset();
+      composeSelectedAccounts.clear();
+      renderComposeDestinations();
       $("fileList").innerHTML = '<span class="muted">No files chosen.</span>';
       $("videoSelectionCount").textContent = "No files selected";
       fileRows.length = 0;
@@ -6303,7 +6462,14 @@
         btn.disabled = false; btn.textContent = "Schedule upload(s)";
         return;
       }
-      if ($("madeForKids").value === "") {
+      const destinationMode = $("composeDestination").value;
+      const destinations = selectedComposeDestinations();
+      if (destinationMode !== "auto" && !destinations.length) {
+        $("msg").textContent = "Choose at least one connected account.";
+        btn.disabled = false; btn.textContent = "Upload";
+        return;
+      }
+      if ((destinationMode === "auto" || destinations.some(a => a.platform === "youtube")) && $("madeForKids").value === "") {
         $("msg").innerHTML = '<span class="pill failed"><span class="dot"></span> ✗ Choose whether the YouTube video is made for kids</span>';
         btn.disabled = false; btn.textContent = "Schedule upload(s)";
         return;
@@ -6318,12 +6484,30 @@
         category: $("category")?.value || null,
         privacy: $("privacy").value,
         selfDeclaredMadeForKids: $("madeForKids").value === "" ? null : $("madeForKids").value === "true",
-        channelId: $("channelId").value || null,
+
       };
       const sa = $("scheduleAt").value;
       if (sa) meta.scheduleAt = new Date(sa).toISOString(); // browser-local → absolute UTC
-      data.append("metadata", JSON.stringify(meta));
-      fileRows.forEach((r) => data.append("video", r.file)); // files, in order
+      const uploads = fileRows.flatMap(row => {
+        const targets = destinationMode === "auto" ? [{ platform: "youtube", key: "youtube:" }] : destinations;
+        return targets.map(target => {
+          const id = target.key.slice(target.platform.length + 1) || null;
+          return { file: row.file, item: {
+            platform: target.platform,
+            format: target.platform === "instagram" ? "reel" : "video",
+            title: target.platform === "instagram" ? ($("description").value.trim() || row.input.value.trim() || row.file.name) : (row.input.value.trim() || row.file.name),
+            description: $("description").value,
+            hashtags: $("hashtags").value, tags: $("tags").value,
+            privacy: $("privacy").value, selfDeclaredMadeForKids: meta.selfDeclaredMadeForKids,
+            scheduleAt: meta.scheduleAt,
+            channelId: target.platform === "youtube" ? id : null,
+            instagramAccountId: target.platform === "instagram" ? id : null,
+            facebookPageId: target.platform === "facebook" ? id : null,
+          }};
+        });
+      });
+      data.append("metadata", JSON.stringify({ items: uploads.map(u => u.item) }));
+      uploads.forEach(u => data.append("video", u.file)); // files, in order
 
       try {
         const res = await fetch(`${API}/videos`, { method: "POST", body: data });
