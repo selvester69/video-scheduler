@@ -2867,7 +2867,7 @@
 
 <body>
   <aside class="sidebar" aria-label="Main sidebar">
-    <div class="sidebar-brand"><span class="sidebar-brand-mark" aria-hidden="true">M</span>
+    <div class="sidebar-brand"><span class="sidebar-brand-mark" aria-hidden="true">C</span>
       <div class="brand"><span class="logo font-display">Castline</span><span class="subtitle">Creator studio</span>
       </div>
     </div>
@@ -3420,6 +3420,25 @@
           <div id="taskViewerActions" class="task-action-log"><p class="muted">Loading action history…</p></div>
         </article>
         <dialog id="taskDetailDialog" class="task-detail-dialog"><form method="dialog"><button class="btn-ghost" style="float:right">Close</button></form><h2 id="taskDetailTitle">Task details</h2><label class="field-label">Assign workflow<select id="taskDetailWorkflow" class="field"></select></label><button type="button" id="taskDetailAssignWorkflow" class="btn-ghost">Assign workflow</button><div id="taskDetailContent"></div></dialog>
+        <dialog id="taskActionDialog" class="media-edit-dialog">
+          <form id="taskActionForm" class="media-edit-form">
+            <h2 id="taskActionTitle">Confirm action</h2>
+            <p id="taskActionDescription" class="muted"></p>
+            <div id="taskActionReasonWrap" hidden>
+              <label class="field-label" for="taskActionReason">Reason</label>
+              <input id="taskActionReason" class="field" maxlength="500" placeholder="Rejected by operator" />
+            </div>
+            <div id="taskActionDeferWrap" hidden>
+              <label class="field-label" for="taskActionDeferUntil">Defer until (your local time)</label>
+              <input id="taskActionDeferUntil" class="field" type="datetime-local" />
+            </div>
+            <p id="taskActionError" class="muted" style="color:var(--color-coral);margin:0" hidden></p>
+            <div class="media-edit-actions">
+              <button type="button" id="taskActionCancel" class="btn-ghost">Cancel</button>
+              <button type="submit" id="taskActionConfirm" class="btn-primary">Confirm</button>
+            </div>
+          </form>
+        </dialog>
       </section>
 
       <section id="insights" class="card">
@@ -3640,47 +3659,57 @@
         </form>
       </dialog>
 
-      <!-- Edit panel (revealed per job) -->
-      <section class="card" id="editSection" style="display:none;">
-        <div style="display:flex;align-items:center;justify-content:space-between;">
-          <h2>Edit job <span id="editId" class="muted"></span></h2>
-          <button type="button" id="cancelEdit" class="btn-ghost">Cancel</button>
-        </div>
-        <div class="row">
-          <div><label class="field-label">Title</label><input type="text" id="eTitle" class="field" /></div>
-          <div><label class="field-label">Privacy</label>
-            <select id="ePrivacy" class="field">
-              <option value="private">Private</option>
-              <option value="unlisted">Unlisted</option>
-              <option value="public">Public</option>
-            </select>
+      <!-- Edit modal (revealed per job) -->
+      <dialog class="media-edit-dialog" id="editDialog" aria-labelledby="editDialogTitle">
+        <form id="editJobForm" class="media-edit-form">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:.75rem;">
+            <h2 id="editDialogTitle">Edit upload <span id="editId" class="muted"></span></h2>
+            <span id="editPlatformPill" class="pill pending">YouTube</span>
           </div>
-          <div><label class="field-label">YouTube audience</label>
-            <select id="eMadeForKids" class="field">
-              <option value="">Choose an audience</option>
-              <option value="false">Not made for kids</option>
-              <option value="true">Made for kids</option>
-            </select>
+          <div>
+            <label class="field-label" id="eTitleLabel" for="eTitle">Title</label>
+            <input type="text" id="eTitle" class="field" required />
           </div>
-        </div>
-        <label class="field-label">Description</label>
-        <textarea id="eDescription" rows="3" class="field"></textarea>
-        <div class="row">
-          <div><label class="field-label">Hashtags</label><input type="text" id="eHashtags" class="field"
-              placeholder="#funny #vlog" /></div>
-          <div><label class="field-label">Tags</label><input type="text" id="eTags" class="field"
-              placeholder="comedy, vlog" /></div>
-        </div>
-        <div class="row">
-          <div><label class="field-label">Schedule at (your local time)</label><input type="datetime-local"
-              id="eScheduleAt" class="field" /></div>
-          <div><label class="field-label">Channel</label><select id="eChannel" class="field">
-              <option value="">Auto-select</option>
-            </select></div>
-        </div>
-        <p id="editMsg" class="muted" style="margin-top:.5rem"></p>
-        <button id="saveBtn" class="btn-primary">Save changes</button>
-      </section>
+          <div id="editYoutubeTopRow" class="row">
+            <div><label class="field-label" for="ePrivacy">Privacy</label>
+              <select id="ePrivacy" class="field">
+                <option value="private">Private</option>
+                <option value="unlisted">Unlisted</option>
+                <option value="public">Public</option>
+              </select>
+            </div>
+            <div><label class="field-label" for="eMadeForKids">YouTube audience</label>
+              <select id="eMadeForKids" class="field">
+                <option value="">Choose an audience</option>
+                <option value="false">Not made for kids</option>
+                <option value="true">Made for kids</option>
+              </select>
+            </div>
+          </div>
+          <div id="editDescriptionWrap">
+            <label class="field-label" for="eDescription">Description</label>
+            <textarea id="eDescription" rows="3" class="field"></textarea>
+          </div>
+          <div id="editYoutubeMetaRow" class="row">
+            <div><label class="field-label" for="eHashtags">Hashtags</label><input type="text" id="eHashtags" class="field"
+                placeholder="#funny #vlog" /></div>
+            <div><label class="field-label" for="eTags">Tags</label><input type="text" id="eTags" class="field"
+                placeholder="comedy, vlog" /></div>
+          </div>
+          <div class="row">
+            <div><label class="field-label" for="eScheduleAt">Schedule at (your local time)</label><input type="datetime-local"
+                id="eScheduleAt" class="field" /></div>
+            <div id="editChannelWrap"><label class="field-label" for="eChannel">Channel</label><select id="eChannel" class="field">
+                <option value="">Auto-select</option>
+              </select></div>
+          </div>
+          <p id="editMsg" class="muted" style="margin:0"></p>
+          <div class="media-edit-actions">
+            <button type="button" id="cancelEdit" class="btn-ghost">Cancel</button>
+            <button type="submit" id="saveBtn" class="btn-primary">Save changes</button>
+          </div>
+        </form>
+      </dialog>
 
       <!-- Settings: profile (name) + logout -->
       <section id="settings" class="card">
@@ -3868,10 +3897,12 @@
       document.querySelectorAll("main > section").forEach(s => {
         s.classList.toggle("active", "#" + s.id === hash);
       });
+      if ($("editDialog")?.open) $("editDialog").close();
       if (hash === "#media") loadJobs({ refreshMedia: true });
       if (hash === "#insights") setTimeout(() => window.loadInsights?.(), 0);
       if (hash === "#orchestrator") setTimeout(() => loadTaskViewer({ reset: true, populateConfig: true, clearMessage: true }), 0);
       if (hash === "#review") setTimeout(() => loadReviewVideos(), 0);
+      if (hash === "#system-status") setTimeout(() => window.loadHealth?.(), 0);
     }
     window.addEventListener("hashchange", setActiveNav);
     setActiveNav();
@@ -4190,11 +4221,11 @@
     window.deactivateChannel = async function (id) {
       if (!confirm("Disconnect this YouTube channel?")) return;
       try {
-        const res = await fetch(`${API}/auth/channels/${encodeURIComponent(id)}/deactivate`, { method: "POST" });
+        const res = await api(`${API}/auth/channels/${encodeURIComponent(id)}/deactivate`, { method: "POST" });
         const j = await res.json();
         if (!res.ok || !j.ok) throw new Error(j.error || "deactivate failed");
         loadChannels();
-      } catch (e) { alert(e.message); }
+      } catch (e) { if (e.message !== "not authenticated") toast(e.message, "error"); }
     };
     window.refreshQueue = function () {
       loadJobs();
@@ -4770,21 +4801,50 @@
       const health = $("health");
       health.textContent = "Checking service…";
       try {
-        const res = await fetch(`${API}/health`);
-        const h = await res.json();
-        if (!res.ok) throw new Error(h.error || "Health check failed");
+        const [healthRes, readyRes, opsRes] = await Promise.all([
+          api(`${API}/health`),
+          api("/ready"),
+          api(`${API}/videos/operations/summary`),
+        ]);
+        const h = await healthRes.json();
+        if (!healthRes.ok) throw new Error(h.error || "Health check failed");
+        const ready = await readyRes.json().catch(() => null);
+        const ops = opsRes.ok ? await opsRes.json().catch(() => null) : null;
+        const statusPill = (ok, okLabel = "ready", badLabel = "unavailable") =>
+          `<span class="pill ${ok ? "done" : "failed"}"><span class="dot"></span> ${escape(ok ? okLabel : badLabel)}</span>`;
+        const checks = ready?.checks || {};
+        const workerCheck = checks.worker;
+        const workerDetail = workerCheck?.status === "ready"
+          ? `active (${Number(workerCheck.heartbeatAgeSeconds || 0)}s ago)`
+          : workerCheck?.heartbeatAgeSeconds != null
+            ? `stale (${Number(workerCheck.heartbeatAgeSeconds)}s ago)`
+            : "no heartbeat";
+        const vaultCheck = checks.tokenVault;
+        const counts = ops?.counts || {};
         health.innerHTML = `
           <table>
-            <tr><th>Status</th><td><span class="pill done"><span class="dot"></span> ${escape(h.status)}</span></td></tr>
-            <tr><th>Database</th><td>${escape(h.dbDriver)}</td></tr>
-            <tr><th>Mode</th><td>${h.dryRun ? "dry-run" : "real"}</td></tr>
-            <tr><th>Channels</th><td>${Number(h.channels) || 0}</td></tr>
-            <tr><th>Uptime (s)</th><td>${h.uptime != null ? Math.round(Number(h.uptime)) : "—"}</td></tr>
-          </table>`;
+            <tr><th>API status</th><td>${statusPill(h.status === "ok", h.status, h.status || "error")}</td></tr>
+            <tr><th>Readiness</th><td>${ready ? statusPill(readyRes.ok && ready.status === "ready", "ready", "not ready") : "—"}</td></tr>
+            <tr><th>Database</th><td>${escape(h.dbDriver)} ${checks.database ? statusPill(checks.database.status === "ready") : ""}</td></tr>
+            <tr><th>Asset store</th><td>${checks.assetStore ? statusPill(checks.assetStore.status === "ready") : "—"}</td></tr>
+            <tr><th>Worker heartbeat</th><td>${workerCheck ? `${statusPill(workerCheck.status === "ready", "running", "unavailable")} <span class="muted">${escape(workerDetail)}</span>` : "—"}</td></tr>
+            <tr><th>Token vault</th><td>${vaultCheck ? `${statusPill(vaultCheck.status === "ready")} ${vaultCheck.reason ? `<span class="muted">${escape(vaultCheck.reason)}</span>` : ""}` : "—"}</td></tr>
+            <tr><th>Mode / Channels</th><td>${h.dryRun ? "dry-run" : "real"} · ${Number(h.channels) || 0} connected</td></tr>
+            <tr><th>Uptime</th><td>${h.uptime != null ? `${Math.round(Number(h.uptime))} s` : "—"}</td></tr>
+          </table>
+          ${ops ? `<h3 style="margin-top:1.1rem">Queue operations</h3>
+          <table>
+            <tr><th>Queue state</th><td>${ops.queueDegraded ? statusPill(false, "healthy", "degraded (stale attempts)") : statusPill(true, "healthy")}</td></tr>
+            <tr><th>Counts</th><td>Pending: ${Number(counts.pending || 0)} · Uploading: ${Number(counts.uploading || 0)} · Done: ${Number(counts.done || 0)} · Failed: ${Number(counts.failed || 0)} · Exhausted: ${Number(counts.exhausted || 0)}</td></tr>
+            <tr><th>Worker attempts</th><td>Active: ${Number(ops.activeAttemptCount || 0)} · Stale: ${Number(ops.staleAttemptCount || 0)}</td></tr>
+            <tr><th>Oldest pending age</th><td>${ops.oldestPendingAgeSeconds == null ? "None pending" : `${Number(ops.oldestPendingAgeSeconds)} s`}</td></tr>
+          </table>` : ""}`;
       } catch (error) {
+        if (error.message === "not authenticated") return;
         health.textContent = `Could not load service status: ${error.message}`;
       }
     }
+    window.loadHealth = loadHealth;
 
     function statusPillClass(s) {
       return ({ pending: "pending", processing: "processing", uploading: "uploading", done: "done", failed: "failed", exhausted: "exhausted", deleted: "deleted" }[s] || "pending");
@@ -5438,6 +5498,53 @@
       $("taskDetailWorkflow").value = task.workflowId || "";
       $("taskDetailDialog").showModal();
     }
+    let taskActionHandler = null;
+    function openTaskActionDialog({ title, description = "", confirmLabel = "Confirm", showReason = false, defaultReason = "Rejected by operator", showDefer = false, defaultDeferAt = "", onConfirm }) {
+      $("taskActionTitle").textContent = title;
+      $("taskActionDescription").textContent = description;
+      $("taskActionConfirm").textContent = confirmLabel;
+      $("taskActionReasonWrap").hidden = !showReason;
+      $("taskActionReason").value = showReason ? defaultReason : "";
+      $("taskActionDeferWrap").hidden = !showDefer;
+      $("taskActionDeferUntil").value = showDefer ? (defaultDeferAt || toLocalDateTime(Math.floor(Date.now() / 1000) + 3600)) : "";
+      $("taskActionError").hidden = true;
+      $("taskActionError").textContent = "";
+      taskActionHandler = onConfirm;
+      $("taskActionDialog").showModal();
+    }
+    $("taskActionCancel")?.addEventListener("click", () => { taskActionHandler = null; $("taskActionDialog").close(); });
+    $("taskActionForm")?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!taskActionHandler) return;
+      const errorBox = $("taskActionError");
+      const confirmBtn = $("taskActionConfirm");
+      errorBox.hidden = true;
+      const payload = {};
+      if (!$("taskActionReasonWrap").hidden) {
+        const reason = $("taskActionReason").value.trim();
+        if (!reason) { errorBox.textContent = "Enter a reason first."; errorBox.hidden = false; return; }
+        payload.reason = reason;
+      }
+      if (!$("taskActionDeferWrap").hidden) {
+        const raw = $("taskActionDeferUntil").value;
+        const parsed = raw ? new Date(raw) : null;
+        if (!parsed || Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now()) {
+          errorBox.textContent = "Choose a future date and time."; errorBox.hidden = false; return;
+        }
+        payload.deferUntil = parsed.toISOString();
+      }
+      confirmBtn.disabled = true;
+      try {
+        await taskActionHandler(payload);
+        taskActionHandler = null;
+        $("taskActionDialog").close();
+      } catch (error) {
+        errorBox.textContent = error.message || "Action failed";
+        errorBox.hidden = false;
+      } finally {
+        confirmBtn.disabled = false;
+      }
+    });
     $("taskViewerTable")?.addEventListener("click", async (event) => {
       const detail = event.target.closest("[data-task-detail]");
       const approve = event.target.closest("[data-task-approve]");
@@ -5447,32 +5554,68 @@
       const cancel = event.target.closest("[data-task-skip]");
       if (detail) { try { await openTaskDetails(detail.dataset.taskDetail); } catch (error) { taskMessage(error.message, true); } return; }
       if (!approve && !reject && !defer && !force && !cancel) return;
-      try {
-        const id = approve?.dataset.taskApprove || reject?.dataset.taskReject || defer?.dataset.taskDefer || force?.dataset.taskForce || cancel?.dataset.taskSkip;
-        if (approve) await runTaskAction(id, "approve");
-        else if (reject) { const reason = prompt("Reason for rejecting this task", "Rejected by operator"); if (reason === null) return; await runTaskAction(id, "reject", { reason }); }
-        else if (defer) { const value = prompt("Defer until (ISO date/time)", new Date(Date.now() + 3600000).toISOString()); if (!value) return; await runTaskAction(id, "defer", { deferUntil: value }); }
-        else if (force) { if (!confirm("Move this task to the front of the existing worker queue?")) return; await runTaskAction(id, "force", {}); }
-        else { if (!confirm("Cancel this pending task? It will not be uploaded.")) return; await runTaskAction(id, "skip", {}); }
-        taskMessage("Task action saved to the audit history."); await loadTaskViewer({ reset: true });
-      } catch (error) { taskMessage(error.message, true); }
+      const id = approve?.dataset.taskApprove || reject?.dataset.taskReject || defer?.dataset.taskDefer || force?.dataset.taskForce || cancel?.dataset.taskSkip;
+      if (approve) {
+        try {
+          await runTaskAction(id, "approve");
+          taskMessage("Task action saved to the audit history.");
+          await loadTaskViewer({ reset: true });
+        } catch (error) { taskMessage(error.message, true); }
+        return;
+      }
+      if (reject) {
+        openTaskActionDialog({
+          title: "Reject task",
+          description: "This pending task will be marked rejected and removed from the queue.",
+          confirmLabel: "Reject task",
+          showReason: true,
+          onConfirm: async ({ reason }) => {
+            await runTaskAction(id, "reject", { reason });
+            taskMessage("Task action saved to the audit history.");
+            await loadTaskViewer({ reset: true });
+          },
+        });
+      } else if (defer) {
+        openTaskActionDialog({
+          title: "Defer task",
+          description: "Push this task's scheduled time and retry window to a later time.",
+          confirmLabel: "Defer task",
+          showDefer: true,
+          onConfirm: async ({ deferUntil }) => {
+            await runTaskAction(id, "defer", { deferUntil });
+            taskMessage("Task action saved to the audit history.");
+            await loadTaskViewer({ reset: true });
+          },
+        });
+      } else if (force) {
+        openTaskActionDialog({
+          title: "Force execute task",
+          description: "Move this task to the front of the existing worker queue immediately?",
+          confirmLabel: "Force execute",
+          onConfirm: async () => {
+            await runTaskAction(id, "force", {});
+            taskMessage("Task action saved to the audit history.");
+            await loadTaskViewer({ reset: true });
+          },
+        });
+      } else {
+        openTaskActionDialog({
+          title: "Cancel pending task",
+          description: "Cancel this pending task? It will not be uploaded.",
+          confirmLabel: "Cancel task",
+          onConfirm: async () => {
+            await runTaskAction(id, "skip", {});
+            taskMessage("Task action saved to the audit history.");
+            await loadTaskViewer({ reset: true });
+          },
+        });
+      }
     });
     const selectedTaskIds = () => [...document.querySelectorAll(".task-row-select:checked")].map((checkbox) => checkbox.value);
     async function runBulkTaskAction(action) {
       const ids = selectedTaskIds();
       if (!ids.length) { taskMessage("Select at least one task.", true); return; }
-      let body = {};
-      if (action === "reject") { const reason = prompt("Reason for rejecting selected tasks", "Rejected by operator"); if (reason === null) return; body = { reason }; }
-      if (action === "defer") {
-        const value = $("taskBulkDeferUntil").value;
-        if (!value) { taskMessage("Choose a defer time first.", true); return; }
-        body = { deferUntil: new Date(value).toISOString() };
-      }
-      if (action === "priority") body = { priority: Number($("taskBulkPriority").value) };
-      const confirmation = action === "force" ? "Force the selected tasks to run as soon as the existing worker can claim them?"
-        : action === "cancel" ? "Cancel all selected pending tasks?" : "Apply this action to all selected tasks?";
-      if (["force", "cancel", "reject"].includes(action) && !confirm(confirmation)) return;
-      try {
+      const executeBulk = async (body = {}) => {
         let succeeded = 0; const failures = [];
         for (const id of ids) {
           try { await runTaskAction(id, action, body); succeeded++; }
@@ -5480,7 +5623,40 @@
         }
         taskMessage(`${succeeded} of ${ids.length} task actions saved.${failures.length ? ` ${failures.length} could not be applied: ${failures[0]}` : ""}`, failures.length > 0);
         await loadTaskViewer({ reset: true });
-      } catch (error) { taskMessage(error.message, true); }
+      };
+      if (action === "reject") {
+        openTaskActionDialog({
+          title: `Reject ${ids.length} selected task${ids.length === 1 ? "" : "s"}`,
+          description: "Rejected tasks are marked deleted and recorded in the audit history.",
+          confirmLabel: "Reject selected",
+          showReason: true,
+          onConfirm: ({ reason }) => executeBulk({ reason }),
+        });
+        return;
+      }
+      if (action === "defer") {
+        const value = $("taskBulkDeferUntil").value;
+        if (!value) { taskMessage("Choose a defer time first.", true); return; }
+        await executeBulk({ deferUntil: new Date(value).toISOString() });
+        return;
+      }
+      if (action === "priority") {
+        await executeBulk({ priority: Number($("taskBulkPriority").value) });
+        return;
+      }
+      if (["force", "skip", "cancel"].includes(action)) {
+        const isForce = action === "force";
+        openTaskActionDialog({
+          title: isForce ? `Force execute ${ids.length} task${ids.length === 1 ? "" : "s"}` : `Cancel ${ids.length} task${ids.length === 1 ? "" : "s"}`,
+          description: isForce
+            ? "Force the selected tasks to run as soon as the existing worker can claim them?"
+            : "Cancel all selected pending tasks? They will not be uploaded.",
+          confirmLabel: isForce ? "Force execute" : "Cancel selected",
+          onConfirm: () => executeBulk({}),
+        });
+        return;
+      }
+      try { await executeBulk({}); } catch (error) { taskMessage(error.message, true); }
     }
     $("taskBulkApprove")?.addEventListener("click", () => runBulkTaskAction("approve"));
     $("taskBulkReject")?.addEventListener("click", () => runBulkTaskAction("reject"));
@@ -5959,33 +6135,50 @@
     let _editingId = null;
     let _editingPlatform = "youtube";
     window.openEdit = async function (id) {
-      _editingId = id;
-      const j = await (await fetch(`${API}/videos/${id}`)).json();
-      _editingPlatform = j.platform || "youtube";
-      $("editId").textContent = id.slice(0, 8);
-      $("eTitle").value = j.title || "";
-      $("eDescription").value = j.description || "";
-      $("eHashtags").value = j.hashtags || "";
-      $("eTags").value = j.tags || "";
-      $("ePrivacy").value = j.privacy || "private";
-      $("eMadeForKids").value = j.made_for_kids === 1 ? "true" : j.made_for_kids === 0 ? "false" : "";
-      $("eScheduleAt").value = j.scheduled_at ? toLocalDateTime(j.scheduled_at) : "";
-      const ch = $("eChannel");
-      while (ch.options.length > 1) ch.remove(1);
-      (window._channels || []).forEach(c => {
-        const o = document.createElement("option");
-        o.value = c.id; o.textContent = `${c.name}${c.active ? "" : " (inactive)"}`;
-        ch.appendChild(o);
-      });
-      $("eChannel").value = j.channel_id || "";
-      $("editMsg").textContent = "";
-      $("editSection").style.display = "";
-      $("saveBtn").disabled = false;
-      $("eTitle").focus();
+      try {
+        const res = await api(`${API}/videos/${encodeURIComponent(id)}`);
+        const j = await res.json();
+        if (!res.ok) throw new Error(j.error || "Could not load upload details");
+        _editingId = id;
+        _editingPlatform = j.platform || "youtube";
+        const isYouTube = _editingPlatform === "youtube";
+        const isInstagram = _editingPlatform === "instagram";
+        $("editId").textContent = id.slice(0, 8);
+        $("editPlatformPill").textContent = isInstagram ? "Instagram" : _editingPlatform === "facebook" ? "Facebook" : "YouTube";
+        $("eTitleLabel").textContent = isInstagram ? "Caption (Instagram)" : "Title";
+        $("eTitle").maxLength = isInstagram ? 2200 : isYouTube ? 100 : 500;
+        $("eTitle").value = j.title || "";
+        $("eDescription").value = j.description || "";
+        $("eHashtags").value = j.hashtags || "";
+        $("eTags").value = j.tags || "";
+        $("ePrivacy").value = j.privacy || "private";
+        $("eMadeForKids").value = j.made_for_kids === 1 ? "true" : j.made_for_kids === 0 ? "false" : "";
+        $("eScheduleAt").value = j.scheduled_at ? toLocalDateTime(j.scheduled_at) : "";
+        $("editYoutubeTopRow").hidden = !isYouTube;
+        $("editDescriptionWrap").hidden = isInstagram;
+        $("editYoutubeMetaRow").hidden = !isYouTube;
+        $("editChannelWrap").hidden = !isYouTube;
+        const ch = $("eChannel");
+        while (ch.options.length > 1) ch.remove(1);
+        (window._channels || []).forEach(c => {
+          const o = document.createElement("option");
+          o.value = c.id; o.textContent = `${c.name}${c.active ? "" : " (inactive)"}`;
+          ch.appendChild(o);
+        });
+        $("eChannel").value = j.channel_id || "";
+        $("editMsg").textContent = "";
+        $("saveBtn").disabled = false;
+        $("editDialog").showModal();
+        $("eTitle").focus();
+      } catch (error) {
+        if (error.message !== "not authenticated") toast(error.message, "error");
+      }
     };
-    window.cancelEdit = function () { $("editSection").style.display = "none"; _editingId = null; };
+    window.cancelEdit = function () { if ($("editDialog")?.open) $("editDialog").close(); _editingId = null; };
 
-    $("saveBtn").addEventListener("click", async () => {
+    $("editJobForm").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!_editingId) return;
       const btn = $("saveBtn"); btn.disabled = true;
       $("editMsg").textContent = "Saving…";
       if (_editingPlatform === "youtube" && $("eMadeForKids").value === "") {
@@ -5994,20 +6187,20 @@
         return;
       }
       const sa = $("eScheduleAt").value;
-      const body = {
-        title: $("eTitle").value.trim(),
-        description: $("eDescription").value,
-        hashtags: $("eHashtags").value,
-        tags: $("eTags").value,
-        privacy: $("ePrivacy").value,
-        channelId: $("eChannel").value || null,
-      };
-      if ($("eMadeForKids").value !== "") {
-        body.selfDeclaredMadeForKids = $("eMadeForKids").value === "true";
+      const body = { title: $("eTitle").value.trim() };
+      if (_editingPlatform === "youtube") {
+        body.description = $("eDescription").value;
+        body.hashtags = $("eHashtags").value;
+        body.tags = $("eTags").value;
+        body.privacy = $("ePrivacy").value;
+        body.channelId = $("eChannel").value || null;
+        if ($("eMadeForKids").value !== "") body.selfDeclaredMadeForKids = $("eMadeForKids").value === "true";
+      } else if (_editingPlatform === "facebook") {
+        body.description = $("eDescription").value;
       }
       if (sa) body.scheduleAt = new Date(sa).toISOString(); // browser-local → absolute UTC
       try {
-        const res = await fetch(`${API}/videos/${_editingId}`, {
+        const res = await api(`${API}/videos/${encodeURIComponent(_editingId)}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
@@ -6015,9 +6208,11 @@
         const j = await res.json();
         if (!res.ok) throw new Error(j.error || "failed");
         $("editMsg").innerHTML = '<span class="pill done"><span class="dot"></span> saved</span>';
-        setTimeout(() => { cancelEdit(); loadJobs(); }, 500);
+        setTimeout(() => { cancelEdit(); loadJobs(); toast("Upload details updated."); }, 350);
       } catch (e) {
-        $("editMsg").innerHTML = `<span class="pill failed"><span class="dot"></span> ${e.message}</span>`;
+        if (e.message !== "not authenticated") {
+          $("editMsg").innerHTML = `<span class="pill failed"><span class="dot"></span> ${escape(e.message)}</span>`;
+        }
       }
       btn.disabled = false;
     });
@@ -6510,7 +6705,7 @@
       uploads.forEach(u => data.append("video", u.file)); // files, in order
 
       try {
-        const res = await fetch(`${API}/videos`, { method: "POST", body: data });
+        const res = await api(`${API}/videos`, { method: "POST", body: data });
         const j = await res.json();
         if (!res.ok) throw new Error(j.error || "failed");
         const ids = (j.created || []).map((c) => c.id.slice(0, 8)).join(", ");
@@ -6680,7 +6875,9 @@
         folderRefreshTimer = null;
       }
       if (folderAutoRefresh.checked) {
-        folderRefreshTimer = setInterval(loadFolders, 5000);
+        folderRefreshTimer = setInterval(() => {
+          if (document.visibilityState === "visible" && location.hash === "#rotation") loadFolders();
+        }, 5000);
         localStorage.setItem(FOLDER_AUTO_REFRESH_KEY, "enabled");
       } else {
         localStorage.setItem(FOLDER_AUTO_REFRESH_KEY, "disabled");
