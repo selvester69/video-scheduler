@@ -1,4 +1,4 @@
-# Repository Guidelines
+shfile: Repository Guidelines
 
 ## Build and test
 
