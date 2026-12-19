@@ -9,3 +9,7 @@ secrets.json
 .DS_Store
 castline-ui/*
 .env.example
+# Playwright's generated browser session and run artifacts
+e2e/storageState.json
+test-results/
+playwright-report/

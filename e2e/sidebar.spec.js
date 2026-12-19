@@ -1,51 +1,37 @@
 import { test, expect } from "@playwright/test";
 
-test.describe("Sidebar collapse + hover-reveals-name (compressed)", () => {
-  test("tab labels are visible on a normal-width viewport", async ({ page }) => {
+test.describe("Responsive workspace navigation", () => {
+  test("desktop navigation has seven named workspace links", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/");
-    const tab = page.locator('a.tablink[aria-label="Dashboard"]');
-    const fs = await tab.evaluate((el) => getComputedStyle(el).fontSize);
-    expect(Number(fs)).toBeGreaterThan(0);
+    await expect(page.locator(".tabs a[data-workspace]")).toHaveCount(7);
+    await expect(page.locator('.tabs a[data-workspace="Schedule"]')).toBeVisible();
   });
 
-  test("at <=500px the sidebar collapses to icons-only (label hidden)", async ({ page }) => {
-    await page.setViewportSize({ width: 480, height: 800 });
+  test("mobile navigation opens as a labeled drawer and closes after navigation", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 700 });
     await page.goto("/");
-    const tab = page.locator('a.tablink[aria-label="Dashboard"]');
-    // compressed mode sets font-size:0 so the text label is hidden
-    const fs = await tab.evaluate((el) => getComputedStyle(el).fontSize);
-    expect(Number(fs)).toBe(0);
+    const toggle = page.locator("#mobileNavToggle");
+    const sidebar = page.locator("#appSidebar");
+    await expect(toggle).toBeVisible();
+    await expect(sidebar).toBeHidden();
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(sidebar).toBeVisible();
+    await expect(sidebar.locator(".tabs a[data-workspace]")).toHaveCount(7);
+    await sidebar.getByRole("link", { name: "Library" }).click();
+    await expect(page).toHaveURL(/#media$/);
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
   });
 
-  test("hovering a collapsed tab reveals its name via ::after (aria-label)", async ({ page }) => {
-    await page.setViewportSize({ width: 480, height: 800 });
+  test("Escape closes the drawer and restores focus to its toggle", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 700 });
     await page.goto("/");
-    const tab = page.locator('a.tablink[aria-label="Dashboard"]');
-
-    const before = await tab.evaluate((el) => getComputedStyle(el, "::after").visibility);
-    expect(before).toBe("hidden");
-
-    await tab.hover();
-
-    const after = await tab.evaluate((el) => getComputedStyle(el, "::after").visibility);
-    expect(after).toBe("visible");
-    const content = await tab.evaluate((el) => getComputedStyle(el, "::after").content);
-    expect(content).toContain("Dashboard");
+    const toggle = page.locator("#mobileNavToggle");
+    await toggle.click();
+    await page.keyboard.press("Escape");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(toggle).toBeFocused();
   });
 });
-
-
-test.describe("Sidebar: all tabs + compressed labels", () => {
-  test("all ten section tabs are present", async ({ page }) => {
-    await page.goto("/");
-    await expect(page.locator('nav[aria-label="Main navigation"] a.tablink')).toHaveCount(10);
-  });
-  test("at <=500px group labels are hidden (compressed mode)", async ({ page }) => {
-    await page.setViewportSize({ width: 480, height: 800 });
-    await page.goto("/");
-    const group = page.locator(".sidebar-group").first();
-    if (await group.count()) await expect(group).toBeHidden();
-  });
-});
-

@@ -12,7 +12,7 @@ test.describe("Desk + Queue", () => {
     expect(Array.isArray(jobs)).toBeTruthy();
 
     await page.goto("/");
-    await page.click('a.tablink[aria-label="Queue"]');
+    await page.click('.tabs a[data-workspace="Schedule"]');
     await expect(page.locator("section#queue")).toHaveClass(/active/);
     await expect(page.locator("section#queue #jobs")).toBeVisible();
     await expect(page.locator("#queueStatus")).toHaveCount(1);
@@ -24,10 +24,21 @@ test.describe("Desk + Queue", () => {
 
   test("History section renders and is distinct from Queue", async ({ page }) => {
     await page.goto("/");
-    await page.click('a.tablink[aria-label="Queue"]');
-    await page.click('a.tablink[aria-label="History"]');
+    await page.click('.tabs a[data-workspace="Schedule"]');
+    await page.locator("#workspaceSubnav").getByRole("link", { name: "History" }).click();
     await expect(page.locator("section#history")).toHaveClass(/active/);
     await expect(page.locator("section#queue")).not.toHaveClass(/active/);
     await expect(page.locator("section#history #historyJobs")).toBeVisible();
+  });
+
+  test("Calendar provides month controls and selected-day queue navigation", async ({ page }) => {
+    await page.goto("/#calendar");
+    await expect(page.locator("section#calendar")).toHaveClass(/active/);
+    await expect(page.locator("[data-calendar-grid] .schedule-calendar-day")).toHaveCount(42);
+    await page.locator("[data-calendar-next]").click();
+    await expect(page.locator("[data-calendar-month]")).toContainText(/\d{4}/);
+    await page.locator("[data-calendar-grid] .schedule-calendar-date").first().click();
+    await expect(page).toHaveURL(/#queue$/);
+    await expect(page.locator("#queueDate")).not.toHaveValue("");
   });
 });

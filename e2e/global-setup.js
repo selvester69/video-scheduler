@@ -26,13 +26,12 @@ export default async function globalSetup() {
       headers: { "content-type": "application/json" },
     });
     if (!res.ok()) {
-      console.error(`[playwright] register failed (${res.status()}): ${await res.text()}`);
-      return; // storageState stays absent -> authed specs will error with a clear message
+      throw new Error(`[playwright] register failed (${res.status()}): ${await res.text()}`);
     }
     await ctx.storageState({ path: STATE });
     console.log(`[playwright] registered + authed ${email} -> ${STATE}`);
   } catch (err) {
-    console.error(`[playwright] cannot reach ${BASE}: ${err.message}`);
+    throw new Error(`[playwright] cannot reach ${BASE}: ${err.message}`, { cause: err });
   } finally {
     await ctx.dispose();
   }
