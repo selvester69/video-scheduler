@@ -11,8 +11,8 @@ const openDetails = (loc) => loc.evaluate((el) => { el.open = true; });
 test.describe("Bulk upload form (channel/publish/privacy controls)", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto("/");
-    await page.click('a.tablink[aria-label="Bulk upload"]');
-    await expect(page.locator("section#bulk-upload")).toHaveClass(/active/);
+    await page.click('.tabs a[data-workspace="Upload"]');
+    await expect(page.locator("section#upload")).toHaveClass(/active/);
   });
 
   test("bulk-apply controls are present and privacy defaults to private", async ({ page }) => {
@@ -55,7 +55,7 @@ test.describe("Bulk upload form (channel/publish/privacy controls)", () => {
     await page.setInputFiles("#bulkVideoInput", fixture);
     await expect(page.locator("#bulkFileList tr")).toHaveCount(1);
     await page.check("#bulkHeaderSelect");
-    await expect(page.locator("#bulkSubmitBtn")).toHaveText(/1 selected video/);
+    await expect(page.locator("#bulkSubmitBtn")).toHaveText(/Schedule 1 selected video/);
 
     // destination: youtube:video (default, pre-checked) + first connected channel
     await openDetails(page.locator("#bulkChannelsMenu"));
@@ -74,6 +74,30 @@ test.describe("Bulk upload form (channel/publish/privacy controls)", () => {
     expect(res.status()).toBeGreaterThanOrEqual(200);
     expect(res.status()).toBeLessThan(500);
     await expect(page.locator("#bulkMsg")).not.toBeEmpty();
+  });
+
+  test("Instagram caption counter warns and blocks captions above 2,200 characters", async ({ page }) => {
+    await page.setInputFiles("#bulkVideoInput", fixture);
+    await openDetails(page.locator("#bulkPublishMenu"));
+    await page.locator('#bulkPublishOptions input[value="youtube:video"]').uncheck();
+    await page.locator('#bulkPublishOptions input[value="instagram:reel"]').check();
+    const caption = page.locator("#bulkFileList textarea").first();
+    await caption.fill("x".repeat(2201));
+    await expect(page.locator("#bulkFileList .bulk-caption-count")).toContainText("2201 / 2200");
+    await page.check("#bulkHeaderSelect");
+    await page.click("#bulkSubmitBtn");
+    await expect(page.locator("#bulkMsg")).toContainText("exceeds 2,200 characters");
+  });
+
+  test("upload UI displays format guidance and YouTube tags counter", async ({ page }) => {
+    await page.setInputFiles("#bulkVideoInput", fixture);
+    await expect(page.locator("#videoUploadHint")).toContainText("MP4, MOV, WebM");
+    await page.locator("#bulkFileList button.bulk-more").click();
+    await expect(page.locator(".bulk-edit-row .bulk-caption-count")).toContainText("/ 100 characters (YouTube title)");
+    await openDetails(page.locator("#bulkYoutubeMetaDetails"));
+    await expect(page.locator("#bulkTags")).toHaveAttribute("maxlength", "500");
+    await page.locator("#bulkTags").fill("a".repeat(42));
+    await expect(page.locator("#bulkTagsCount")).toContainText("42 / 500");
   });
 
   test("publish-to switch is reflected in the app's selected-platform set", async ({ page }) => {

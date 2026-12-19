@@ -33,6 +33,7 @@ const parseBool = (v, dflt = false) => {
 
 export const config = {
   port: parseInt(process.env.PORT || "3000", 10),
+  host: process.env.HOST || "0.0.0.0",
   nodeEnv: process.env.NODE_ENV || "development",
   dbDriver: process.env.DB_DRIVER || "sqlite",   // sqlite | pg
   databaseUrl: process.env.DATABASE_URL || "",   // required when DB_DRIVER=pg
