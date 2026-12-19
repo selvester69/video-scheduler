@@ -156,7 +156,7 @@ await initDb();
 await seedDefaultUser();
 
 const port = config.port;
-app.listen(port, () => {
+app.listen(port, config.host, () => {
   console.log(`🎬 YouTube video scheduler API on http://localhost:${port}`);
   console.log(`   dbDriver=${config.dbDriver}  dryRun=${config.dryRun}  storage=${config.storageRoot}`);
   console.log(`   connect a channel: http://localhost:${port}/api/auth/connect`);

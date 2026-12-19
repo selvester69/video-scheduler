@@ -77,12 +77,29 @@ store new provider credentials fail rather than writing them unencrypted.
 
 ## Stack
 
-- **Node.js 20** (uses built-in `fetch` / `node:test`)
+- **Node.js 22+** (uses built-in `fetch` / `node:test`)
 - **Express** API + tiny static frontend (Castline-styled)
 - **jsonwebtoken + bcryptjs** (both pure-JS — no native build, safe in the Docker arm64 image) — email/password login + profile
 - **better-sqlite3** — single-file DB, WAL mode, no external server required
 - **googleapis** — OAuth2 + `youtube.v3.videos.insert` resumable upload
 - **multer** — streams uploads to disk (5 GB-friendly, low RAM)
+
+## Frontend development and tests
+
+The Studio is served as static HTML with browser-native JavaScript modules; it
+does not need a frontend build step. Shared API/auth handling, app state,
+dialogs, navigation, and workspace-specific features live under `public/js/`,
+with the Studio styles in `public/css/studio.css`.
+
+Run the backend unit/integration suite with `npm test`. Run browser tests with
+`npm run test:e2e`; Playwright starts an isolated local API on port `3301` with
+a temporary SQLite database and temporary media storage, then removes that
+data after the run. The E2E server binds only to `127.0.0.1`. Install its
+Chromium browser once with `npx playwright install chromium`.
+
+Use `E2E_PORT` to choose another local test port. `PLAYWRIGHT_EXTERNAL_BASE_URL`
+opts out of the isolated server and points the tests at an existing app; use it
+only when that app has a disposable test database and storage.
 
 ## Authentication (login / logout / profile)
 

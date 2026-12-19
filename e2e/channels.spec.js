@@ -6,7 +6,7 @@ test.describe("Channels page", () => {
     expect(Array.isArray(list)).toBeTruthy();
 
     await page.goto("/");
-    await page.click('a.tablink[aria-label="Channels"]');
+    await page.click('.tabs a[data-workspace="Connections"]');
     await expect(page.locator("section#channels")).toHaveClass(/active/);
 
     const cards = page.locator("#channelList .channel-card");
@@ -23,7 +23,7 @@ test.describe("Channels page", () => {
     const list = await (await request.get("/api/auth/channels")).json();
     test.skip(list.length < 1, "no connected channels to assert state on");
     await page.goto("/");
-    await page.click('a.tablink[aria-label="Channels"]');
+    await page.click('.tabs a[data-workspace="Connections"]');
     const cards = page.locator("#channelList .channel-card");
     // active cards render bare; expired/invalid ones carry a state token
     const cls = await cards.first().getAttribute("class");

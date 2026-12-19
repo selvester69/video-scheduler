@@ -25,11 +25,11 @@ test.describe("Auth state + theme toggle", () => {
     // toggle ON -> dark
     await btn.click();
     await expect(page.evaluate(() => document.documentElement.classList.contains("dark"))).toBeTruthy();
-    await expect(page.evaluate(() => localStorage.getItem("movietrendz-theme"))).toBe("dark");
+    await expect(await page.evaluate(() => localStorage.getItem("movietrendz-theme"))).toBe("dark");
 
     // toggle OFF -> light
     await btn.click();
-    await expect(page.evaluate(() => document.documentElement.classList.contains("dark"))).toBeFalsy();
-    await expect(page.evaluate(() => localStorage.getItem("movietrendz-theme"))).toBe("light");
+    await expect(await page.evaluate(() => document.documentElement.classList.contains("dark"))).toBeFalsy();
+    await expect(await page.evaluate(() => localStorage.getItem("movietrendz-theme"))).toBe("light");
   });
 });

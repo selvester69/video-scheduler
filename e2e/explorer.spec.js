@@ -1,11 +1,10 @@
 import { test, expect } from "@playwright/test";
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || "http://localhost:3001";
-
 test.describe("Database Explorer (read-only)", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto("/");
-    await page.click('a.tablink[aria-label="Explorer"]');
+    await page.click('.tabs a[data-workspace="Settings & Ops"]');
+    await page.locator("#workspaceSubnav").getByRole("link", { name: "Database explorer" }).click();
     await expect(page.locator("section#explorer")).toHaveClass(/active/);
   });
 
@@ -34,11 +33,9 @@ test.describe("Database Explorer (read-only)", () => {
     await expect(viewer.locator("tbody tr")).not.toHaveCount(0);
   });
 
-  test("GET /api/explorer/tables without auth -> 401", async ({ request }) => {
-    const anon = await request.newContext(); // fresh context, no storageState
-    const res = await anon.get(`${BASE}/api/explorer/tables`);
-    expect(res.status()).toBe(401);
-    await anon.dispose();
+  test("GET /api/explorer/tables without auth -> 401", async ({}, testInfo) => {
+    const response = await fetch(new URL("/api/explorer/tables", testInfo.project.use.baseURL));
+    expect(response.status).toBe(401);
   });
 
   test("POST /api/explorer/query rejects non-SELECT (read-only guard)", async ({ request }) => {
@@ -55,7 +52,8 @@ test.describe("Explorer read-only guard extras", () => {
 
   test("viewer heading reports row count", async ({ page }) => {
     await page.goto("/");
-    await page.click('a.tablink[aria-label="Explorer"]');
+    await page.click('.tabs a[data-workspace="Settings & Ops"]');
+    await page.locator("#workspaceSubnav").getByRole("link", { name: "Database explorer" }).click();
     await page.locator("#explorerTables button.cc-btn", { hasText: /^users/ }).click();
     await expect(page.locator("#explorerResult .explorer-result-heading")).toContainText(/rows/i);
   });
